@@ -100,6 +100,8 @@ export type {
 	MessagingStatus,
 	NewServerReport,
 	PendingUpdate,
+	ReserveServerOptions,
+	ReserveServerReport,
 	PreviousGeneration,
 	RemoteDebugCaller,
 	Role,

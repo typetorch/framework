@@ -14,6 +14,8 @@ import type {
 	LogEntry,
 	PendingUpdate,
 	PreviousGeneration,
+	ReserveServerOptions,
+	ReserveServerReport,
 	Role,
 	ServerKernel,
 	ServerType,
@@ -34,6 +36,7 @@ import { bindMessaging, messaging, messagingSupported, unbindMessaging, type Mes
 import { bindServers, listServers, setServerInfo, unbindServers, type GameServer, type ServerListOptions } from "./servers";
 import { bindSettings, currentSettings, liveConfig, liveEvents, settingsSupported, unbindSettings, type LiveConfig, type LiveConfigOptions, type LiveEvents } from "./settings";
 import { bindDetached, detachedSupported, runDetached, unbindDetached } from "./detached";
+import { reserveServerOn, reserveServerSupported } from "./reserve-server";
 import { bindLiveDebug, fleet, remoteDebug, unbindLiveDebug, type FleetApi, type RemoteDebugApi } from "./live-debug";
 
 /**
@@ -75,6 +78,8 @@ export interface TypeTorchFeatures {
 	readonly runDetached: boolean;
 	/** `remoteDebug.command` / `stream` and `fleet.column` reach the backend (kernel 0.5.7+, a server). */
 	readonly liveDebug: boolean;
+	/** `reserveServer` reserves a server on this server's branch (kernel 0.5.9+, a server). */
+	readonly reserveServer: boolean;
 }
 
 export interface TypeTorchApi {
@@ -274,6 +279,27 @@ export interface TypeTorchApi {
 	 */
 	runDetached<T>(fn: () => T): Promise<T>;
 
+	// Reserved servers (server only, kernel 0.5.9) -----------------------------------------------------------------------
+	/**
+	 * Reserves a server for the GAME's own teleport and records it in the kernel's private branch registry on THIS
+	 * server's branch, so it boots this branch's head (a game-made `TeleportService:ReserveServer` server has no record
+	 * and boots the universe's default branch: a dev branch's players would land on the prod build). It does NOT
+	 * teleport: teleport with your own TeleportOptions (`ReservedServerAccessCode = accessCode`, `SetTeleportData`).
+	 * Never another branch (prod code must not start dev builds). No dev check; at most 20 calls a minute per server
+	 * ("rate limited"). Yields (ReserveServer + a DataStore write). Never throws on the server: `ok` false with
+	 * `error` ("studio", "rate limited", "kernel too old" before kernel 0.5.9, "no kernel" in edit mode, ...).
+	 * Clients: throws. `accessCode` is server-only data: never send it to a client.
+	 *
+	 *   const r = TypeTorch.reserveServer();
+	 *   if (r.ok) {
+	 *     const options = new Instance("TeleportOptions");
+	 *     options.ReservedServerAccessCode = r.accessCode!;
+	 *     options.SetTeleportData({ ticket: sign(r.privateServerId!) });
+	 *     TeleportService.TeleportAsync(game.PlaceId, [player], options);
+	 *   }
+	 */
+	reserveServer(options?: ReserveServerOptions): ReserveServerReport;
+
 	// Live debug (server only, kernel 0.5.7; plans/34) -------------------------------------------------------------------
 	/**
 	 * Game-defined read-only commands and streams for the backend explorer's server page: `command(name, fn, { label?,
@@ -344,6 +370,7 @@ const NO_FEATURES: TypeTorchFeatures = {
 	settings: false,
 	runDetached: false,
 	liveDebug: false,
+	reserveServer: false,
 };
 
 function hasMethod(kernel: object, name: string): boolean {
@@ -599,6 +626,11 @@ class TypeTorchRuntime implements TypeTorchApi {
 		return runDetached(fn);
 	}
 
+	reserveServer(options?: ReserveServerOptions): ReserveServerReport {
+		if (client) error("TypeTorch.reserveServer() is server-only (the access code must stay on the server)", 2);
+		return reserveServerOn(server, options);
+	}
+
 	notifications(): Notifications {
 		const factory = notificationsFactory;
 		if (factory) {
@@ -759,6 +791,7 @@ export function bindTypeTorch(
 		settings: settingsSupported(),
 		runDetached: detachedSupported(),
 		liveDebug: remoteDebug.supported(),
+		reserveServer: reserveServerSupported(server),
 	};
 }
 

@@ -356,6 +356,35 @@ export interface NewServerReport {
 	assetId?: number;
 }
 
+/** Kernel 0.5.9 `reserveServer(options?)`: reserved for later; every field is ignored today. */
+export interface ReserveServerOptions {
+	/**
+	 * Not supported: the reserved server always boots THIS server's branch (prod game code must not be able to start
+	 * dev builds). A value is ignored.
+	 */
+	branch?: never;
+}
+
+/**
+ * What `TypeTorch.reserveServer()` (kernel 0.5.9 `api:reserveServer`) returns. `accessCode` is server-only data:
+ * never send it to a client.
+ */
+export interface ReserveServerReport {
+	ok: boolean;
+	/**
+	 * Set when `ok` is false: "studio" | "rate limited" | "no branch" | `no artifact on branch <b>` |
+	 * `ReserveServer: <error>` | `could not save the branch: <error>`; from the framework: "kernel too old" (a kernel
+	 * before 0.5.9), "no kernel" (edit mode), `kernel error: <error>`.
+	 */
+	error?: string;
+	/** For TeleportOptions.ReservedServerAccessCode. Server-only: never send it to a client. */
+	accessCode?: string;
+	/** The reserved server's PrivateServerId (what it reads as game.PrivateServerId), e.g. to bind a ticket to it. */
+	privateServerId?: string;
+	/** The branch the reserved server boots: this server's. */
+	branch?: string;
+}
+
 /** One known deployment (kernel 0.2+ `artifacts()`), newest first. */
 export interface ArtifactEntry {
 	/** Deploy sequence number (global across branches); absent for entries only known from a server's history. */
@@ -1066,6 +1095,13 @@ export interface ServerKernel {
 	deployReports?(): DeployReport[];
 	/** A reserved server's own access code (server-only data: never send it to a client). */
 	accessCode?(): string | undefined;
+
+	/**
+	 * Kernel 0.5.9 (additive): reserves a server and records it in the private branch registry on THIS server's
+	 * branch (it boots this branch's head, like newServer), without teleporting. No dev check; 20 a minute per server.
+	 * Yields. Game code uses `TypeTorch.reserveServer`. `reserveServer` doubles as the feature test.
+	 */
+	reserveServer?(options?: ReserveServerOptions): ReserveServerReport;
 
 	// Kernel 0.3.8 (additive): game messaging and the held roll call topic. `messagingPublish` doubles as the feature
 	// test; a place that doesn't map the kernel's Messaging module has none of them. Game code uses `TypeTorch.messaging`.
