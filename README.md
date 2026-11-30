@@ -395,6 +395,17 @@ TypeTorch.runDetached(() => store.StartSessionAsync(`Player_${userId}`)).then((p
   run at once per server (then it throws); one past 60 s is logged and flagged in Server > Status. Older kernels
   throw "needs kernel 0.3.8; use the DataHost job queue (Player data guide)": the other option, which works on every
   kernel. `features.runDetached` tells which one this server has.
+- **`reserveServer(options?)`** (framework 0.7.5, kernel 0.5.9, server only; `src/reserve-server.ts`): reserves a
+  server for the game's OWN teleport and records it in the kernel's private branch registry on THIS server's branch,
+  so it boots this branch's head. A plain `TeleportService:ReserveServer` server has no record and boots the
+  universe's default branch, so players sent from a dev branch would land on the prod build. It does not teleport:
+  teleport with your own `TeleportOptions` (`ReservedServerAccessCode = accessCode`, `SetTeleportData(...)`), e.g. a
+  ticket bound to `privateServerId`. Returns `{ ok, accessCode?, privateServerId?, branch?, error? }` and never
+  throws on a server (clients throw). Never another branch (prod game code must not start dev builds; `options` takes
+  no branch). No dev check; at most 20 calls a minute per server (`"rate limited"`); yields (ReserveServer + a
+  DataStore write). Other errors: `"studio"`, `"kernel too old"` (before kernel 0.5.9), `"no kernel"` (edit mode),
+  `"no artifact on branch <b>"`, `"ReserveServer: ..."`, `"could not save the branch: ..."`, `"kernel error: ..."`.
+  `features.reserveServer` tells whether this server's kernel has it. `accessCode` is server-only data.
 - **Live debug: `remoteDebug` and `fleet`** (framework 0.7.1, kernel 0.5.7, server only; `src/live-debug.ts`,
   plans/34): the game's own read-only commands and streams for the backend explorer's server page (`/servers/<JobId>`),
   and its own columns on the Fleet page. Import them (`import { fleet, remoteDebug } from "@typetorch/framework"`) or
@@ -807,7 +818,7 @@ bun run build   # rbxtsc --type package -> out/
   Attention issues.
   The others, each on the compiled `out/`: `test-hot-assets` (manifest parser, AssetSync decisions incl. the backup
   vouch, live-copy rules), `test-messaging` (messaging and the server list), `test-settings` (`liveConfig` and the
-  settings lines), `test-live-events` (scheduled live events on a fake clock), `test-detached` (`runDetached`), `test-live-debug` (`remoteDebug` / `fleet`: names, limits, the client,
+  settings lines), `test-live-events` (scheduled live events on a fake clock), `test-detached` (`runDetached`), `test-reserve-server` (`reserveServer`: pass-through, older kernels, edit mode, odd answers), `test-live-debug` (`remoteDebug` / `fleet`: names, limits, the client,
   older kernels, one declaration per frame, the handlers, columnsChanged), `test-dev-access` (the dev-only tools rule and every gate through
   it), `test-remote-debug` (the remote debug ops and their limits), `test-net-inspect` (packet capture),
   `test-explorer-core` (Dex), `test-toolbox-sanitize` (the Creator Store sanitizer), `test-sha256` (SHA-256 / HMAC in util and the
