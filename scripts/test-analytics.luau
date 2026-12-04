@@ -875,6 +875,22 @@ do
 	check("ext 0.7.3 UiProps: alpha", alpha and alpha.mask == ALPHA and #alpha.gradientAlpha == 3 and alpha.more == nil)
 	local none = d.records[5]
 	check("ext 0.7.3 UiProps: alpha back to none", none and #none.gradientAlpha == 0 and none.gradientOffset[1] == 0 and none.gradientOffset[2] == 0 and none.length == 4 + 5)
+	-- 0.7.6: the Name (second mask bit 2, a string id), after textScale; a UiProps with only the name.
+	local NAME = 262144
+	local wn = X.ExtWriter.new(64)
+	wn:keyframe(0)
+	local vn = X.newUiValues()
+	vn.x, vn.y, vn.w, vn.h = 1, 2, 30, 40
+	vn.tScale = 2000
+	vn.name = "Crosshair"
+	wn:uiNode(10, 7, 65535, 1, 1 + 4 + 8 + SCALE + NAME, vn)
+	vn.name = "Bubble"
+	wn:uiProps(20, 7, NAME, vn)
+	local named = X.decodeExtChunk(wn:take(false))
+	local n1 = named.records[3] -- Keyframe, String "Crosshair", UiNode
+	check("ext 0.7.6 UiNode name", n1 and n1.name == "Crosshair" and n1.textScale == 2 and n1.more == 6, n1 and n1.more)
+	local n2 = named.records[5] -- String "Bubble", UiProps
+	check("ext 0.7.6 UiProps: name only", n2 and n2.name == "Bubble" and n2.mask == 32768 and n2.more == 4 and n2.length == 4 + 2 + 2, n2 and n2.length)
 	-- An old-format (0.7.2) UiNode, by hand: mask bits 0 and 3 only.
 	local old = buffer.create(4 + 5 + 7 + 8 + 4)
 	buffer.writeu8(old, 0, 1)

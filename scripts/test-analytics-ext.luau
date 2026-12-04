@@ -371,6 +371,10 @@ local textProps = {
 	TextStrokeColor3 = Color3.new(0, 0, 0),
 }
 local coins = gui("TextLabel", "Coins", panel, textProps)
+-- 0.7.6 names: a leaderboard row named after another player is left out; long digit runs become #; class names are none
+gui("Frame", "Row_otherShown", panel, { AbsolutePosition = Vector2.new(10, 200) })
+gui("Frame", "Slot12345678", panel, { AbsolutePosition = Vector2.new(10, 300) })
+gui("Frame", "Frame", panel, { AbsolutePosition = Vector2.new(10, 400) })
 local icon = gui("ImageLabel", "Icon", panel, {
 	Image = "rbxassetid://777",
 	ImageColor3 = Color3.new(1, 1, 1),
@@ -426,8 +430,8 @@ gui("Frame", "ShopPanel", shop)
 local dev = new("ScreenGui", "TypeTorchDev", playerGui, { Enabled = true, DisplayOrder = 99, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, AbsolutePosition = Vector2.new(0, 0), AbsoluteSize = Vector2.new(1920, 1080) })
 gui("Frame", "DevPanel", dev)
 
-local localPlayer = new("Player", "Me", nil, { Character = me, CharacterAdded = Signal(), UserId = 1 })
-local otherPlayer = new("Player", "Other", nil, { Character = other, UserId = 2 })
+local localPlayer = new("Player", "Me", nil, { Character = me, CharacterAdded = Signal(), UserId = 1, DisplayName = "Me" })
+local otherPlayer = new("Player", "Other", nil, { Character = other, UserId = 2, DisplayName = "OtherShown" })
 local camera = { CFrame = CFrame.new(Vector3.new(0, 10, 10), Vector3.new(0, 3, 0)), ViewportSize = Vector2.new(1920, 1080), FieldOfView = 70 }
 
 local fakeNow = 1000
@@ -722,6 +726,13 @@ for _, node in nodes do
 		textNode = node
 	end
 end
+check("UiNode names (0.7.6): HUD, Coins; a player's name left out; digits as #; a class name is none", #find(20, function(r)
+	return r.class == 0 and r.name == "HUD"
+end) == 1 and textNode and textNode.name == "Coins" and #find(20, function(r)
+	return r.name == "Slot#"
+end) == 1 and #find(20, function(r)
+	return r.name ~= nil and (string.find(string.lower(r.name), "other") ~= nil or r.name == "Frame")
+end) == 0)
 check("UiNode: the HUD ScreenGui", #find(20, function(r)
 	return r.class == 0 and r.parent == 65535 and r.order == 2
 end) == 1)
@@ -756,7 +767,7 @@ end
 local dollar = nodeNamed("$")
 check("UIScale: TextSize 16 under a 2x UIScale is drawn at 32", dollar and dollar.textSize == 32 and dollar.textScale == 2, dollar and dollar.textSize)
 check("UIScale: nested scales multiply (2 x 0.5 = 1: no textScale)", nodeNamed("Half") and nodeNamed("Half").textSize == 20 and nodeNamed("Half").textScale == nil)
-check("UIScale: unscaled text sends no textScale", textNode and textNode.textScale == nil and textNode.more == nil)
+check("UIScale: unscaled text sends no textScale", textNode and textNode.textScale == nil and bit32.band(textNode.more or 0, 2) == 0)
 check("UIScale under a ScreenGui scales the whole screen (10 x 1.5 = 15)", nodeNamed("Zoom") and nodeNamed("Zoom").textSize == 15 and nodeNamed("Zoom").textScale == 1.5)
 check("UIScale 0: hidden HUD text has size 0", nodeNamed("Ghost") and nodeNamed("Ghost").textSize == 0 and nodeNamed("Ghost").textScale == 0)
 local scaledNode = dollar and byId[dollar.parent]
