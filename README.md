@@ -658,7 +658,8 @@ const variant = analytics.experiment("onboarding", ["short", "long"]); // same a
   membership, policy flags, friends in the server and join data; the device row their device and screen. The extended
   recording's UI stream (below) stores the game's on-screen UI as drawn: usernames and display names (the player's and
   other players') wherever the game's UI shows them, and the text typed into TextBoxes (owner decision, plans/36: no
-  privacy filters). Feedback rows keep the text the player wrote. Not collected: Roblox chat messages (CoreGui, not
+  privacy filters). From 0.7.6 it also sends the UI instances' names (game-authored; a name holding a player's name,
+  display name or UserId is left out, long digit runs become `#`). Feedback rows keep the text the player wrote. Not collected: Roblox chat messages (CoreGui, not
   visible to the recorder); the first-session recording logs no keys while a TextBox or the chat has focus, and
   `tech` error texts have player names replaced by `<player>`.
 - **Identities** (option `identity`, default on): once the pid is known, one row `{ pid, uid, t }` (the UserId, nothing

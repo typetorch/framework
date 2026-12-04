@@ -59,16 +59,18 @@ export const enum UiField {
 	Gradient = 8192,
 	/** UIGradient Transparency keypoints + Offset (0.7.3). */
 	GradientAlpha = 16384,
-	/** Wire only: a `u16` second mask follows (its bits are UiField values ÷ 65536: Group, TextScale). */
+	/** Wire only: a `u16` second mask follows (its bits are UiField values ÷ 65536: Group, TextScale, Name). */
 	More = 32768,
 	/** CanvasGroup GroupTransparency + GroupColor3 (second mask bit 0, 0.7.3). */
 	Group = 65536,
 	/** Cumulative UIScale on a text node (second mask bit 1, 0.7.3). */
 	TextScale = 131072,
+	/** The instance's Name as a string id (second mask bit 2, 0.7.6); never a class name or a player's name. */
+	Name = 262144,
 }
 
 /** The fields carried by the second mask (UiField.More). */
-export const UI_FIELDS_MORE = UiField.Group | UiField.TextScale;
+export const UI_FIELDS_MORE = UiField.Group | UiField.TextScale | UiField.Name;
 /** UIGradient keypoints recorded at most (colour and transparency each). */
 export const UI_GRADIENT_KEYS = 20;
 
@@ -177,6 +179,8 @@ export interface UiValues {
 	grB: number;
 	/** The product of every UIScale on the node and its GuiObject ancestors × 1000 (text nodes; default 1000). */
 	tScale: number;
+	/** Instance.Name as recorded ("" = none: the class name, or left out for privacy). */
+	name: string;
 }
 
 /** A UiValues with every field at its default (rotation 0, no stroke, corner or gradient). */
@@ -241,6 +245,7 @@ export function newUiValues(): UiValues {
 		grG: 255,
 		grB: 255,
 		tScale: 1000,
+		name: "",
 	};
 }
 
@@ -419,6 +424,7 @@ export function uiFieldsSize(mask: number, v: UiValues): number {
 		size += 2;
 		if ((mask & UiField.Group) !== 0) size += 4;
 		if ((mask & UiField.TextScale) !== 0) size += 2;
+		if ((mask & UiField.Name) !== 0) size += 2;
 	}
 	return size;
 }
@@ -677,7 +683,7 @@ export class ExtWriter {
 	}
 
 	/** The UI fields of `mask` in bit order (string ids already resolved into `ids`: text, family, image). */
-	private uiFields(mask: number, v: UiValues, textId: number, familyId: number, imageId: number) {
+	private uiFields(mask: number, v: UiValues, textId: number, familyId: number, imageId: number, nameId: number) {
 		if ((mask & UiField.Rect) !== 0) {
 			this.i16(v.x);
 			this.i16(v.y);
@@ -759,34 +765,36 @@ export class ExtWriter {
 				this.u8(v.grB);
 			}
 			if ((mask & UiField.TextScale) !== 0) this.u16(v.tScale);
+			if ((mask & UiField.Name) !== 0) this.u16(nameId);
 		}
 	}
 
-	private uiStrings(atMs: number, mask: number, v: UiValues): LuaTuple<[number, number, number]> {
+	private uiStrings(atMs: number, mask: number, v: UiValues): LuaTuple<[number, number, number, number]> {
 		const textId = (mask & UiField.Text) !== 0 ? this.stringId(atMs, v.text) : EXT_NONE;
 		const familyId = (mask & UiField.TextStyle) !== 0 ? this.stringId(atMs, v.family) : EXT_NONE;
 		const imageId = (mask & UiField.Image) !== 0 ? this.stringId(atMs, v.image) : EXT_NONE;
-		return $tuple(textId, familyId, imageId);
+		const nameId = (mask & UiField.Name) !== 0 ? this.stringId(atMs, v.name) : EXT_NONE;
+		return $tuple(textId, familyId, imageId, nameId);
 	}
 
 	/** A node becomes visible (or is re-sent after a Keyframe). `parent` EXT_NONE for a ScreenGui. Parent bit is ignored. */
 	uiNode(atMs: number, id: number, parent: number, cls: number, mask: number, v: UiValues) {
 		const fields = mask - (mask & UiField.Parent);
-		const [textId, familyId, imageId] = this.uiStrings(atMs, fields, v);
+		const [textId, familyId, imageId, nameId] = this.uiStrings(atMs, fields, v);
 		this.begin(ExtTag.UiNode, atMs, 7 + uiFieldsSize(fields, v));
 		this.u16(id);
 		this.u16(parent);
 		this.u8(cls);
 		this.u16(uiWireMask(fields));
-		this.uiFields(fields, v, textId, familyId, imageId);
+		this.uiFields(fields, v, textId, familyId, imageId, nameId);
 	}
 
 	uiProps(atMs: number, id: number, mask: number, v: UiValues) {
-		const [textId, familyId, imageId] = this.uiStrings(atMs, mask, v);
+		const [textId, familyId, imageId, nameId] = this.uiStrings(atMs, mask, v);
 		this.begin(ExtTag.UiProps, atMs, 4 + uiFieldsSize(mask, v));
 		this.u16(id);
 		this.u16(uiWireMask(mask));
-		this.uiFields(mask, v, textId, familyId, imageId);
+		this.uiFields(mask, v, textId, familyId, imageId, nameId);
 	}
 
 	uiGone(atMs: number, id: number) {
@@ -907,8 +915,9 @@ function readUiFields(data: buffer, start: number, mask: number, strings: Map<nu
 		out.more = more;
 		if ((more & 1) !== 0) out.group = [r8(), r8(), r8(), r8()];
 		if ((more & 2) !== 0) out.textScale = r16() / 1000;
+		if ((more & 4) !== 0) out.name = strings.get(r16()) ?? "";
 		// Second-mask bits this decoder doesn't know: newer fields at the end, skipped by the record's length.
-		if (more >= 4) return -1;
+		if (more >= 8) return -1;
 	}
 	return at;
 }

@@ -255,6 +255,9 @@ export class ExtRecorder {
 	private uiDirty = true;
 	private uiStamp = 0;
 	private uiCursor = 0;
+	/** Players' names, display names and UserIds (lowercase), for uiName; refreshed every 5 s. */
+	private uiPlayerNames = new Array<string>();
+	private uiNamesAt = -math.huge;
 	private uiPassActive = false;
 	private uiPasses = 0;
 	private uiNextPassAt = 0;
@@ -1158,8 +1161,9 @@ export class ExtRecorder {
 	 */
 	private nodeMask(node: UiNodeState): number {
 		const v = node.v;
-		if (node.screen) return UiField.Rect | UiField.Order;
-		let mask = UiField.Rect | UiField.Order | UiField.Background;
+		const named = v.name !== "" ? UiField.Name : 0;
+		if (node.screen) return UiField.Rect | UiField.Order | named;
+		let mask = UiField.Rect | UiField.Order | UiField.Background | named;
 		if (v.rot !== 0) mask = mask | UiField.Rotation;
 		if (node.text) mask = mask | UiField.Text | UiField.TextStyle;
 		if (node.image) {
@@ -1372,14 +1376,51 @@ export class ExtRecorder {
 	}
 
 	/** Every SLOW_PASSES-th pass (and for a new node): fonts, alignment, slices, stroke, corner, clip, ZIndex. */
+	/**
+	 * A node's Name for the wire (0.7.6), so a replay reads "TutorialGuide/Bubble" instead of "ScreenGui[2]/Frame[1]":
+	 * "" when it is the class name; "" when it holds a player's name, display name or UserId in this server (games name
+	 * leaderboard rows after players); digit runs of 6 or more as "#"; at most 40 characters.
+	 */
+	private uiName(instance: Instance): string {
+		const name = instance.Name;
+		if (name === "" || name === instance.ClassName) return "";
+		const now = os.clock();
+		if (now - this.uiNamesAt > 5) {
+			this.uiNamesAt = now;
+			const names = new Array<string>();
+			for (const player of Players.GetPlayers()) {
+				names.push(player.Name.lower());
+				names.push(player.DisplayName.lower());
+				names.push(tostring(player.UserId));
+			}
+			this.uiPlayerNames = names;
+		}
+		const lower = name.lower();
+		for (const playerName of this.uiPlayerNames) if (playerName.size() >= 3 && lower.find(playerName, 1, true)[0] !== undefined) return "";
+		let out = name.gsub("%d%d%d%d%d%d+", "#")[0];
+		const [length] = utf8.len(out);
+		// utf8.len answers false (and a position) for invalid UTF-8: cut by bytes then
+		if (!typeIs(length, "number") || length > 40) {
+			const cut = utf8.offset(out, 41);
+			out = cut !== undefined ? out.sub(1, cut - 1) : out.sub(1, 40);
+		}
+		return out;
+	}
+
 	private readSlow(node: UiNodeState): number {
+		const name = this.uiName(node.instance);
+		let named = 0;
+		if (name !== node.v.name) {
+			node.v.name = name;
+			named = UiField.Name;
+		}
 		if (node.screen) {
 			const order = (node.instance as ScreenGui).DisplayOrder;
 			if (order !== node.zIndex) this.uiDirty = true;
-			return 0;
+			return named;
 		}
 		const v = node.v;
-		let mask = 0;
+		let mask = named;
 		const gui = node.instance as GuiObject;
 		if (gui.ZIndex !== node.zIndex) this.uiDirty = true;
 		if (node.text) {
