@@ -1,7 +1,7 @@
 import { describeFleetError } from "../analytics/hints";
 import type { AnalyticsStats } from "../analytics/schema";
 import type { AssetFacts } from "../assets/manifest";
-import type { DetachedStatus, ErrorReportsStatus, FleetSenderInfo, HealthInfo, KernelStatus, PerfSummary, SettingsStatus } from "../kernel";
+import type { DetachedStatus, ErrorReportsStatus, FleetSenderInfo, HealthInfo, KernelStatus, PerfSummary, RemoteExecStatus, SettingsStatus } from "../kernel";
 
 /** The newest kernel this framework release knows about. Bump it with every kernel release. */
 export const LATEST_KERNEL = "0.5.3";
@@ -200,6 +200,21 @@ export function errorsText(errors: ErrorReportsStatus, now: number): string {
 		const retry = errors.retryIn !== undefined ? `, retry in ${errors.retryIn} s` : "";
 		parts.push(`FAILING x${errors.failures}: ${errors.lastError ?? "?"}${when}${retry}`);
 	}
+	return parts.join(", ");
+}
+
+/**
+ * The Status page's Remote exec line (kernel 0.6.0 `status().remoteDebug.exec`, plans/37): "off", "on (dev)" or
+ * "on (dev, prod)", plus the runs and the refusals. "off" too on older kernels (no field).
+ */
+export function execText(exec: RemoteExecStatus | undefined): string {
+	if (exec === undefined || exec.enabled !== true) return "off";
+	const rules = exec.rules.size() > 0 ? exec.rules.join(", ") : "no rules";
+	const parts = [`on (${rules})`];
+	if (exec.runs > 0) parts.push(`${exec.runs} run${exec.runs === 1 ? "" : "s"}`);
+	let refused = 0;
+	for (const [, count] of pairs(exec.refused ?? {})) refused += count;
+	if (refused > 0) parts.push(`${refused} refused`);
 	return parts.join(", ");
 }
 

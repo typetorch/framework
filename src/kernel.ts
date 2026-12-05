@@ -1001,6 +1001,22 @@ export interface RemoteDebugStatus {
 	lastOp?: string;
 	lastError?: string;
 	lastErrorAt?: number;
+	/** Kernel 0.6.0 (plans/37): remote exec; absent on older kernels. */
+	exec?: RemoteExecStatus;
+}
+
+/** Kernel 0.6.0: `status().remoteDebug.exec` (never the code or a result). */
+export interface RemoteExecStatus {
+	/** The signed settings' backend.exec.enabled. */
+	enabled: boolean;
+	/** The rules exec may run on (backend.exec.rules; default ["dev"]). */
+	rules: Array<"dev" | "prod">;
+	engines?: string[];
+	runs: number;
+	running?: boolean;
+	/** Refusals by code: disabled, rules, bad_request, wrong_job, expired, too_far, replay, hash, signature, busy, rate_limited. */
+	refused: Record<string, number>;
+	last?: { id8: string; ok: boolean; ms: number; at: number };
 }
 
 export interface ServerKernel {
