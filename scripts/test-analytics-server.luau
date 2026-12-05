@@ -161,6 +161,10 @@ local HttpService = {
 		table.insert(requests, request)
 		return respond(request)
 	end,
+	-- Secrets store: no entries here (a live server without secrets): GetSecret throws like Roblox's.
+	GetSecret = function(_, _name)
+		error("Can't find secret with given key", 0)
+	end,
 }
 
 local records = {}
@@ -373,7 +377,7 @@ function TS.import(_, parent, ...)
 	end
 	if parent == outFolder then
 		-- The real launch-token code (pure) for the join row's verdict.
-		if internals[path] == nil and (path == "notifications/token" or path == "util/sha256" or path == "version") then
+		if internals[path] == nil and (path == "notifications/token" or path == "util/sha256" or path == "util/secrets" or path == "version") then
 			local folder = if path:find("/") then { Name = path:match("^[^/]+"), Parent = outFolder } else outFolder
 			local script = { Name = path:match("[^/]+$"), Parent = folder }
 			G[script] = TS
@@ -1021,6 +1025,12 @@ do
 	end
 	task.wait(0.05)
 	check("settings: a new copy applies live (and the fleet value comes with it)", coreNew.settings.events == "https://t.example.com/ingest" and coreNew.fleetSettings ~= nil and coreNew.fleetSettings.url == "https://fleet.example.com")
+	-- Secrets store: the record's `secrets` map reaches the sink (the name, never a value) and the fleet secret.
+	for _, listener in table.clone(settingsMock.listeners) do
+		listener({ seq = 3, at = "2026-10-06T12:02:00.000Z", backend = { url = "https://b.example.com" }, secrets = { ["backend.key"] = "typetorch_backend_key" } })
+	end
+	task.wait(0.05)
+	check("settings: secrets map: the backend sink names the secret, no inline key needed", coreNew.settings ~= nil and coreNew.settings.events == "https://b.example.com/v1/ingest" and coreNew.settings.tokenSecret == "typetorch_backend_key" and coreNew.settings.token == nil and coreNew.fleetSecret == "typetorch_backend_key")
 	troveNew:clean()
 	check("settings: the engine's listener goes with its trove", #settingsMock.listeners == 0)
 end
