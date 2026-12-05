@@ -7,6 +7,7 @@ import { backoffSeconds, classifyStatus, configWaitSeconds, takeToken, type Buck
 import { maybeServerDispatcher } from "../net/runtime";
 import { observePlayers } from "../players";
 import { currentSettings, onSettings } from "../settings";
+import { bearer, secretNameFor } from "../util/secrets";
 import { closeHooksSupported, onGenerationClose, TypeTorch } from "../typetorch";
 import type { Notifications, NotifyOpen, OptInResult } from "./api";
 import {
@@ -129,17 +130,24 @@ function isCloudTest(kernel: ServerKernel | undefined): boolean {
 
 interface Endpoint {
 	base: string;
-	key: string;
+	/** The Authorization value: "Bearer <key>", or the Secrets Store entry as a Secret (secrets store). */
+	auth: string | Secret;
 }
 
-/** `<backend.url>` and the key, when the settings record has a backend (no backend: Studio, nothing is posted). */
+/**
+ * `<backend.url>` and the key, when the settings record has a backend (no backend: Studio, nothing is posted). The key
+ * is the Secrets Store entry `secrets["backend.key"]` names when it is there, else the inline `backend.key`.
+ */
 function endpoint(): Endpoint | undefined {
-	const backend = currentSettings()?.backend as Record<string, unknown> | undefined;
+	const settings = currentSettings();
+	const backend = settings?.backend as Record<string, unknown> | undefined;
 	if (!typeIs(backend, "table")) return undefined;
 	const url = backend.url;
 	const key = backend.key;
-	if (!typeIs(url, "string") || url.match("^https?://")[0] === undefined || !typeIs(key, "string") || key === "") return undefined;
-	return { base: url.gsub("/+$", "")[0], key };
+	if (!typeIs(url, "string") || url.match("^https?://")[0] === undefined) return undefined;
+	const auth = bearer(secretNameFor(settings?.secrets, "backend.key"), typeIs(key, "string") && key !== "" ? key : undefined);
+	if (auth === undefined) return undefined;
+	return { base: url.gsub("/+$", "")[0], auth };
 }
 
 /** Notifications are set up: the record carries `backend.notify` (the CLI's `notify key rotate`). */
@@ -473,7 +481,7 @@ export class NotifyServer implements Notifications {
 			HttpService.RequestAsync({
 				Url: `${target.base}${path}`,
 				Method: "POST",
-				Headers: { "Content-Type": "application/json", Authorization: `Bearer ${target.key}` },
+				Headers: { "Content-Type": "application/json", Authorization: target.auth },
 				Body: body,
 			}),
 		);

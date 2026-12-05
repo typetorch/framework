@@ -495,6 +495,52 @@ check("identity: basin, fleet token", basinWho[2].headers.Authorization == "Bear
 check("identity: basin events untouched", serde.decode("json", basinWho[1].body)[1].uid == nil)
 check("identity: basin body", serde.decode("json", basinWho[2].body).identities[1].pid == "abc")
 check("identity: basin without target, nothing sent", #K.buildRequests(basinSettings, {}, {}, quote, { identity }) == 0)
+-- Secrets store: the record's `secrets` map names Secrets Store entries; sinkSettings adds the names, the requests carry
+-- the Secret itself ("Bearer " prefixed) when it resolves, else the inline token. A table stands in for a Secret.
+do
+	local function fakeSecret(name, prefix)
+		return { name = name, prefix = prefix or "", AddPrefix = function(self, more)
+			return fakeSecret(self.name, more .. self.prefix)
+		end }
+	end
+	local store = { typetorch_backend_key = true, basin_token = true, id_token = true }
+	local resolve = function(name)
+		return if store[name] then fakeSecret(name) else nil
+	end
+	local backendValue = { url = "https://backend.example.com", key = "INLINE-KEY" }
+	local secrets = { ["backend.key"] = "typetorch_backend_key", ["analytics.token"] = "basin_token", ["analytics.identityToken"] = "id_token" }
+	local fromBackend = S.parseSettings(S.sinkSettings(backendValue, nil, decode, secrets), decode)
+	check("secrets: backend sink carries the backend.key secret name", fromBackend.settings and fromBackend.settings.tokenSecret == "typetorch_backend_key" and fromBackend.settings.token == "INLINE-KEY" and #fromBackend.errors == 0)
+	local duckReq = K.buildRequests(fromBackend.settings, { row }, {}, quote, {}, nil, resolve)[1]
+	check("secrets: the request's Authorization is the Secret (Bearer prefixed)", typeof(duckReq.headers.Authorization) == "table" and duckReq.headers.Authorization.name == "typetorch_backend_key" and duckReq.headers.Authorization.prefix == "Bearer ")
+	local noResolver = K.buildRequests(fromBackend.settings, { row }, {}, quote)[1]
+	check("secrets: no resolver: the inline token", noResolver.headers.Authorization == "Bearer INLINE-KEY")
+	local missing = K.buildRequests(fromBackend.settings, { row }, {}, quote, {}, nil, function()
+		return nil
+	end)[1]
+	check("secrets: the secret not in the store: the inline token", missing.headers.Authorization == "Bearer INLINE-KEY")
+	local throws = K.buildRequests(fromBackend.settings, { row }, {}, quote, {}, nil, function()
+		error("Can't find secret with given key")
+	end)[1]
+	check("secrets: a lookup that throws: the inline token", throws.headers.Authorization == "Bearer INLINE-KEY")
+	local secretOnly = S.parseSettings(S.sinkSettings({ url = "https://backend.example.com" }, nil, decode, secrets), decode)
+	check("secrets: no inline key: still a sink", secretOnly.settings ~= nil and secretOnly.settings.token == nil and secretOnly.settings.tokenSecret == "typetorch_backend_key")
+	check("secrets: no inline key, no secret: no Authorization", K.buildRequests(secretOnly.settings, { row }, {}, quote)[1].headers.Authorization == nil)
+	local basinRaw = { backend = "basin", events = "https://abc.ingest.cloudflare.com", recordings = "https://def.ingest.cloudflare.com", token = "BASIN-INLINE" }
+	local basin = S.parseSettings(S.sinkSettings(backendValue, basinRaw, decode, secrets), decode)
+	check("secrets: a Basin sink takes analytics.token / analytics.identityToken", basin.settings and basin.settings.tokenSecret == "basin_token" and basin.settings.identityTokenSecret == "id_token")
+	check("secrets: the raw analytics value is not changed", basinRaw.tokenSecret == nil)
+	local idTarget = S.identityTarget(basin.settings, backendValue, decode, "typetorch_backend_key")
+	check("secrets: identity: its own secret wins over the backend key", idTarget and idTarget.tokenSecret == "id_token" and idTarget.token == nil)
+	local idReq = K.buildRequests(basin.settings, {}, {}, quote, { { pid = "abc", uid = 1, t = 1 } }, idTarget, resolve)[1]
+	check("secrets: identity request carries the identity Secret", idReq.table == "identities" and typeof(idReq.headers.Authorization) == "table" and idReq.headers.Authorization.name == "id_token")
+	local plainBasin = S.parseSettings(S.sinkSettings(backendValue, basinRaw, decode, { ["backend.key"] = "typetorch_backend_key" }), decode)
+	local fleetTarget = S.identityTarget(plainBasin.settings, backendValue, decode, "typetorch_backend_key")
+	check("secrets: identity without its own token: the backend key (secret + inline)", fleetTarget and fleetTarget.tokenSecret == "typetorch_backend_key" and fleetTarget.token == "INLINE-KEY")
+	check("secrets: no secrets map: values exactly as before", S.sinkSettings(backendValue, basinRaw, decode) == basinRaw)
+	local bad = S.parseSettings({ backend = "duckdb", events = "https://a.example.com/ingest", token = "T", tokenSecret = "9bad" }, decode)
+	check("secrets: a bad name is dropped with a line; the inline token kept", bad.settings and bad.settings.tokenSecret == nil and bad.settings.token == "T" and #bad.errors == 1)
+end
 local explicit = S.parseSettings({ backend = "basin", events = "https://abc.ingest.cloudflare.com", identity = "https://my.example.com/v1/identity", identityToken = "ID-TOKEN" }, decode)
 check("identity: settings fields", explicit.settings.identity == "https://my.example.com/v1/identity" and explicit.settings.identityToken == "ID-TOKEN" and #explicit.errors == 0)
 local explicitTarget = S.identityTarget(explicit.settings, fleetValue, decode)

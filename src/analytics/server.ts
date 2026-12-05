@@ -80,6 +80,7 @@ import {
 	type ParsedSettings,
 } from "./settings";
 import { registerAnalyticsStatus } from "./status";
+import { lookupSecret, secretNameFor } from "../util/secrets";
 import { buildRequests, estimateEventBytes, estimateRecordingBytes, type SinkRequest } from "./sinks";
 import { FRAMEWORK_VERSION } from "../version";
 
@@ -392,6 +393,7 @@ export class ServerAnalytics {
 	private settingsTried = false;
 	/** The settings' `fleet` value (Basin games send identities to the fleet API). */
 	private fleetSettings?: unknown;
+	private fleetSecret?: string;
 	private nextFlushAt = 0;
 	private backoffUntil = 0;
 	private batchRows = BATCH_ROWS;
@@ -837,7 +839,9 @@ export class ServerAnalytics {
 			// Kernel 0.4.0 / plans/21: `backend` = { url, key, analytics? } is one URL and one key for everything; the old
 			// `fleet` / `analytics` while it is missing (and `analytics` for a Basin sink, which `backend` can't describe).
 			this.fleetSettings = settings?.backend ?? settings?.fleet;
-			const value = sinkSettings(settings?.backend, settings?.analytics, decode);
+			// Secrets store: the Secrets Store name for that key (backend.key, else fleet.token), names only.
+			this.fleetSecret = secretNameFor(settings?.secrets, settings?.backend !== undefined ? "backend.key" : "fleet.token");
+			const value = sinkSettings(settings?.backend, settings?.analytics, decode, settings?.secrets);
 			// Compare without decoding twice; the text never reaches a log.
 			const [encodedOk, raw] = pcall(() => (value === undefined ? "" : HttpService.JSONEncode(value)));
 			const text = encodedOk ? raw : tostring(os.clock());
@@ -1795,7 +1799,7 @@ export class ServerAnalytics {
 		const waiting = this.store.identities ?? [];
 		const identities = waiting.size() > 0 ? this.takeIdentities() : [];
 		// Basin without a fleet API to send them to: identities are dropped (they never go into Basin).
-		const target = settings.backend === "basin" && identities.size() > 0 ? identityTarget(settings, this.fleetSettings, decode) : undefined;
+		const target = settings.backend === "basin" && identities.size() > 0 ? identityTarget(settings, this.fleetSettings, decode, this.fleetSecret) : undefined;
 		const sendIdentities = settings.backend === "duckdb" || target !== undefined ? identities : [];
 		if (events.size() === 0 && recordings.size() === 0 && sendIdentities.size() === 0) {
 			this.flushing = false;
@@ -1806,7 +1810,7 @@ export class ServerAnalytics {
 		this.store.inflightEvents = events;
 		this.store.inflightRecordings = recordings;
 		this.store.inflightIdentities = sendIdentities;
-		const requests = buildRequests(settings, events, recordings, quote, sendIdentities, target);
+		const requests = buildRequests(settings, events, recordings, quote, sendIdentities, target, lookupSecret);
 		const settle = (request: SinkRequest, giveBack: boolean) => {
 			if (request.events > 0) {
 				if (giveBack) this.requeueEvents(events);
