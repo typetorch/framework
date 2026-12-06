@@ -922,6 +922,66 @@ core1:flushSoon()
 task.wait(1.5)
 check("400: dropped", #store().events.rows == 0 and store().rejected >= 1, store().rejected)
 
+-- Audit C2 (0.7.6): a 413 shrinks the next try; a mixed body splits so events never wait behind a recording the backend
+-- can't take; one recording still refused alone is dropped once and counted; the backoff applies.
+do
+	local template = table.clone(body.recordings[1]) -- (a recording row as the first request sent it)
+	local function recRow(chunk, data)
+		local row = table.clone(template)
+		row.chunk = chunk
+		row.data = data
+		return row
+	end
+	table.insert(store().recordings.rows, recRow(100, "QklHQklH")) -- "BIGBIG": the one the backend refuses
+	table.insert(store().recordings.rows, recRow(101, "AAAA"))
+	table.insert(store().recordings.rows, recRow(102, "AAAB"))
+	core1:track(newbie, "custom", "c2_probe", nil)
+	store().budget.tokens = 3
+	local rejectedBefore = store().rejected
+	local requestsBefore = #requests
+	respond = function(request)
+		if string.find(request.Body, "QklHQklH", 1, true) then
+			return { Success = false, StatusCode = 413, StatusMessage = "Payload Too Large", Body = "" }
+		end
+		return { Success = true, StatusCode = 200, StatusMessage = "OK", Body = "" }
+	end
+	core1:flushSoon()
+	task.wait(1.5)
+	local first = requests[requestsBefore + 1] and serde.decode("json", requests[requestsBefore + 1].Body)
+	check("413: the first body held the event and the 3 recordings", first ~= nil and #first.recordings == 3 and #rowsNamed(first.events, "custom", "c2_probe") == 1, first and #first.recordings)
+	check("413: everything requeued, a failure counted, backing off", #store().recordings.rows == 3 and #rowsNamed(store().events.rows, "custom", "c2_probe") == 1 and store().failures == 1 and core1.backoffUntil > os.clock())
+	check("413: recordings now go alone, the recordings batch halved", core1.separateRecordings == true and core1.batchRecordings == 1, core1.batchRecordings)
+	core1.backoffUntil = 0
+	store().budget.tokens = 3 -- (the HTTP bucket refills at 10 a minute: skip the wait too)
+	core1:flushSoon()
+	task.wait(1.5)
+	local second, third = requests[requestsBefore + 2], requests[requestsBefore + 3]
+	local secondBody = second and serde.decode("json", second.Body)
+	local thirdBody = third and serde.decode("json", third.Body)
+	check("413: next flush sends the events first, without recordings", secondBody ~= nil and #secondBody.recordings == 0 and #rowsNamed(secondBody.events, "custom", "c2_probe") == 1)
+	check("413: then the refused recording alone", thirdBody ~= nil and #thirdBody.events == 0 and #thirdBody.recordings == 1 and thirdBody.recordings[1].chunk == 100)
+	check("413: one recording refused alone is dropped and counted once", store().rejected == rejectedBefore + 1 and core1:stats().tooLarge == 1 and #store().recordings.rows == 2, store().rejected - rejectedBefore)
+	check("413: the event went through", #rowsNamed(store().events.rows, "custom", "c2_probe") == 0)
+	core1.backoffUntil = 0
+	store().budget.tokens = 3 -- (the HTTP bucket refills at 10 a minute: skip the wait too)
+	core1:flushSoon()
+	task.wait(1.5)
+	check("413: the batch grows back by doubling (one recording, then two)", #store().recordings.rows == 1 and core1.batchRecordings == 2, #store().recordings.rows)
+	core1.backoffUntil = 0
+	store().budget.tokens = 3
+	core1:flushSoon()
+	task.wait(1.5)
+	check("413: the other recordings follow", #store().recordings.rows == 0 and store().failures == 0, #store().recordings.rows)
+	local after = #requests
+	core1.backoffUntil = 0
+	store().budget.tokens = 3 -- (the HTTP bucket refills at 10 a minute: skip the wait too)
+	core1:flushSoon()
+	task.wait(1.5)
+	check("413: no loop (nothing left to send)", #requests == after, #requests - after)
+	core1.separateRecordings = false
+	core1.batchRecordings = 50
+end
+
 -- Hot swap with a request in flight ------------------------------------------------------------------------------------
 core1:track(newbie, "custom", "in_flight", nil)
 respond = function()

@@ -303,6 +303,8 @@ export interface AnalyticsStats {
 	dropped: number;
 	/** Rows the backend refused (HTTP 4xx). */
 	rejected: number;
+	/** Framework 0.7.6: recording chunks dropped because the backend refused even one alone (HTTP 413; also in `rejected`). */
+	tooLarge?: number;
 	/** Failed requests in a row (0 after a success). */
 	failures: number;
 	/** Failed requests since the server started, every attempt (across swaps). */

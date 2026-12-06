@@ -249,6 +249,8 @@ interface ServerStore {
 	failures: number;
 	sent: number;
 	rejected: number;
+	/** Framework 0.7.6 (audit C2): recordings dropped because the backend refused even one alone (HTTP 413). */
+	tooLarge?: number;
 	lastError?: string;
 	/** Added with the dev menu's analytics status (a store handed over from an older generation lacks them). */
 	failed?: number;
@@ -396,6 +398,14 @@ export class ServerAnalytics {
 	private nextFlushAt = 0;
 	private backoffUntil = 0;
 	private batchRows = BATCH_ROWS;
+	/**
+	 * Audit C2: recordings and identities per batch, halved by each 413 like `batchRows` (recordings grow back by
+	 * doubling after a batch with recordings went through), and whether recordings go in a request of their own
+	 * (after a 413 on a body that held both: the events then never wait behind a recording the backend can't take).
+	 */
+	private batchRecordings = BATCH_RECORDINGS;
+	private batchIdentities = BATCH_IDENTITIES;
+	private separateRecordings = false;
 	private lastWarnAt = -math.huge;
 	/** Lines held back by the one-a-minute limit since the last one that was printed. */
 	private suppressed = 0;
@@ -1773,6 +1783,32 @@ export class ServerAnalytics {
 		return $tuple(response.StatusCode, retryAfterSeconds(response.StatusCode, response.Headers));
 	}
 
+	/**
+	 * Audit C2: after a 413 on `request` (more than one row), makes the next batch strictly smaller: recordings go in a
+	 * request of their own once a mixed body was refused, and each table with more than one row in it halves its batch.
+	 * False when nothing could shrink (the request is then dropped, so a 413 never repeats forever).
+	 */
+	private shrinkAfter413(request: SinkRequest): boolean {
+		let shrank = false;
+		if (request.recordings > 0 && request.events + request.identities > 0 && !this.separateRecordings) {
+			this.separateRecordings = true;
+			shrank = true;
+		}
+		if (request.recordings > 1) {
+			this.batchRecordings = math.max(1, math.min(this.batchRecordings, math.floor(request.recordings / 2)));
+			shrank = true;
+		}
+		if (request.events > 1) {
+			this.batchRows = math.max(1, math.floor(request.events / 2));
+			shrank = true;
+		}
+		if (request.identities > 1) {
+			this.batchIdentities = math.max(1, math.floor(request.identities / 2));
+			shrank = true;
+		}
+		return shrank;
+	}
+
 	/** Sends one batch per table. `final`: shutdown, ignore the budget. */
 	private flushOnce(final: boolean) {
 		if (this.testMode) {
@@ -1793,7 +1829,7 @@ export class ServerAnalytics {
 		if (events.size() < this.batchRows) {
 			for (const row of this.events.take(this.batchRows - events.size(), BATCH_BYTES / 2, estimateEventBytes)) events.push(row);
 		}
-		const recordings = recordsSupported(settings) ? this.recordings.take(BATCH_RECORDINGS, BATCH_BYTES, estimateRecordingBytes) : [];
+		const recordings = recordsSupported(settings) ? this.recordings.take(this.batchRecordings, BATCH_BYTES, estimateRecordingBytes) : [];
 		const waiting = this.store.identities ?? [];
 		const identities = waiting.size() > 0 ? this.takeIdentities() : [];
 		// Basin without a fleet API to send them to: identities are dropped (they never go into Basin).
@@ -1808,7 +1844,11 @@ export class ServerAnalytics {
 		this.store.inflightEvents = events;
 		this.store.inflightRecordings = recordings;
 		this.store.inflightIdentities = sendIdentities;
-		const requests = buildRequests(settings, events, recordings, quote, sendIdentities, target);
+		// After a 413 on a mixed body (duckdb): events and identities first, then the recordings alone (audit C2).
+		const requests =
+			this.separateRecordings && settings.backend === "duckdb" && recordings.size() > 0
+				? [...buildRequests(settings, events, [], quote, sendIdentities, target), ...buildRequests(settings, [], recordings, quote)]
+				: buildRequests(settings, events, recordings, quote, sendIdentities, target);
 		const settle = (request: SinkRequest, giveBack: boolean) => {
 			if (request.events > 0) {
 				if (giveBack) this.requeueEvents(events);
@@ -1832,15 +1872,31 @@ export class ServerAnalytics {
 			const [status, retryAfter] = this.post(request);
 			const outcome = classifyStatus(status);
 			const rows = request.events + request.recordings + request.identities;
+			const others = request.events + request.identities;
 			if (outcome === "sent") {
 				// Identity rows aren't analytics rows: "sent" counts events and recordings.
 				this.store.sent += request.events + request.recordings;
 				this.noteSuccess();
 				this.batchRows = BATCH_ROWS;
+				this.batchIdentities = BATCH_IDENTITIES;
+				if (request.recordings > 0) this.batchRecordings = math.min(BATCH_RECORDINGS, this.batchRecordings * 2);
 				settle(request, false);
-			} else if (outcome === "split" && rows > 1) {
+			} else if (outcome === "split" && request.recordings === 1 && others === 0) {
+				// Audit C2: one recording alone is still too big: drop it (once), count it, keep the rest moving.
+				this.store.rejected += 1;
+				this.store.tooLarge = (this.store.tooLarge ?? 0) + 1;
+				settle(request, false);
+				this.warn(`analytics upload refused one recording chunk as too large (HTTP ${status}); it was dropped`);
+			} else if (outcome === "split" && rows > 1 && this.shrinkAfter413(request)) {
+				// Audit C2: the next try is strictly smaller (a fixed recordings batch used to repeat forever), and the
+				// backoff applies as for other failures. A body nothing can shrink further is dropped below instead.
 				settle(request, true);
-				this.batchRows = math.max(1, math.floor(math.max(request.events, 2) / 2));
+				failed = true;
+				this.store.failures += 1;
+				this.store.failed = (this.store.failed ?? 0) + 1;
+				this.store.lastStatus = status;
+				this.store.lastErrorAt = os.time();
+				this.backoffUntil = os.clock() + retryWaitSeconds(this.store.failures, math.random());
 			} else if (outcome === "drop" || outcome === "split") {
 				this.store.rejected += rows;
 				settle(request, false);
@@ -1891,7 +1947,7 @@ export class ServerAnalytics {
 	private takeIdentities(): IdentityRow[] {
 		const list = this.identityList();
 		const taken = new Array<IdentityRow>();
-		while (list.size() > 0 && taken.size() < BATCH_IDENTITIES) taken.push(list.remove(0)!);
+		while (list.size() > 0 && taken.size() < this.batchIdentities) taken.push(list.remove(0)!);
 		return taken;
 	}
 
@@ -1997,6 +2053,7 @@ export class ServerAnalytics {
 			sent: this.store.sent,
 			dropped: this.store.events.dropped + this.store.recordings.dropped + this.store.fleet.dropped,
 			rejected: this.store.rejected,
+			tooLarge: this.store.tooLarge,
 			failures: this.store.failures,
 			failed: this.store.failed ?? 0,
 			lastError: this.store.lastError,
