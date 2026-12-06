@@ -38,6 +38,7 @@ import {
 	CLIENT_BATCH_MAX,
 	EXT_CHUNK_MAX_BYTES,
 	cleanClientEvent,
+	clientBatch,
 	cleanHello,
 	isEventName,
 	type HelloInfo,
@@ -1399,18 +1400,19 @@ export class ServerAnalytics {
 	}
 
 	private onEvents(player: Player, session: PlayerSession, batch: unknown) {
-		if (!typeIs(batch, "table")) return;
-		const list = batch as unknown[];
-		if (list.size() > CLIENT_BATCH_MAX) return;
+		// Audit S2: a plain array of at most CLIENT_BATCH_MAX (a dictionary would pass `#list` and be walked whole).
+		const list = clientBatch(batch, CLIENT_BATCH_MAX);
+		if (list === undefined) return;
 		const now = nowMs();
 		const halfPing = math.floor(math.clamp(player.GetNetworkPing(), 0, 2) * 500);
-		for (const raw of list) {
-			const event = cleanClientEvent(raw);
+		for (let index = 0; index < list.size(); index++) {
+			// Every entry costs the client's budget before any work on it, bad ones too (audit S2).
+			if (!this.takeClientEvent(player, session)) return;
+			const event = cleanClientEvent(list[index]);
 			if (!event) continue;
 			const [age, kind, name, props] = event;
 			const [ok, decoded] = pcall(decode, props);
 			if (!ok || !typeIs(decoded, "table")) continue;
-			if (!this.takeClientEvent(player, session)) return;
 			const t = now - age - halfPing;
 			if (kind === "state") {
 				const to = (decoded as { to?: unknown }).to;

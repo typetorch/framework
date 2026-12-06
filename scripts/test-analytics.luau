@@ -526,6 +526,25 @@ check("device: VR wins over everything", device({ vr = true, tenFoot = true, tou
 check("device: nothing known", device({}) == "unknown")
 check("hello load", P.cleanHello({ load = 3.14159 }).load == 3.1)
 check("event ok", P.cleanClientEvent({ 100, "custom", "quest_done", "{}" }) ~= nil)
+-- Audit S2 (0.7.6): "ev" batches are plain arrays of at most CLIENT_BATCH_MAX; dictionaries never pass.
+do
+	local fifty = table.create(50, "x")
+	check("batch: 50 entries pass", P.clientBatch(fifty, 50) == fifty)
+	check("batch: 51 refused", P.clientBatch(table.create(51, "x"), 50) == nil)
+	check("batch: empty passes", P.clientBatch({}, 50) ~= nil)
+	local dict = {}
+	for index = 1, 5000 do
+		dict["k" .. index] = { 1, "custom", "a", "{}" }
+	end
+	check("batch: a 5000-key dictionary (#t = 0) refused", #dict == 0 and P.clientBatch(dict, 50) == nil)
+	local mixed = { "a", "b" }
+	mixed.extra = "c"
+	check("batch: array plus a string key refused", P.clientBatch(mixed, 50) == nil)
+	check("batch: a hole refused", P.clientBatch({ [1] = "a", [3] = "c" }, 50) == nil)
+	check("batch: key 0 / fractions refused", P.clientBatch({ [0] = "a" }, 50) == nil and P.clientBatch({ [1.5] = "a" }, 50) == nil)
+	check("batch: big keys refused", P.clientBatch({ [100000] = "a" }, 50) == nil)
+	check("batch: not a table", P.clientBatch("x", 50) == nil)
+end
 check("event bad kind", P.cleanClientEvent({ 100, "session", "join", "{}" }) == nil)
 check("event fleet kind refused", P.cleanClientEvent({ 100, "fleet", "heartbeat", "{}" }) == nil)
 check("event purchase from a client refused", P.cleanClientEvent({ 100, "purchase", "product", '{"product":1,"robux":99}' }) == nil)

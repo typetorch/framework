@@ -135,6 +135,25 @@ export function isEventName(value: unknown): value is string {
 	return typeIs(value, "string") && value.size() >= 1 && value.size() <= 64 && value.find("%c")[0] === undefined;
 }
 
+/**
+ * Framework 0.7.6 (audit S2): a client's "ev" batch as a plain array of at most `max` entries, or undefined. `#list`
+ * counts only the array part, so a table with other keys (a dictionary, holes, a huge count of string keys) could pass
+ * a size check and still be walked whole; this counts every key with pairs() and stops at max + 1, and requires the
+ * keys to be exactly 1..n.
+ */
+export function clientBatch(value: unknown, max: number): unknown[] | undefined {
+	if (!typeIs(value, "table")) return undefined;
+	let count = 0;
+	for (const [key] of pairs(value as object)) {
+		count += 1;
+		if (count > max || !typeIs(key, "number") || key % 1 !== 0 || key < 1 || key > max) return undefined;
+	}
+	const list = value as unknown[];
+	// At most `max` whole keys in 1..max; a hole makes the length differ (the caller walks 1..count either way).
+	if (list.size() !== count) return undefined;
+	return list;
+}
+
 /** One client event, or undefined when any field is off. `props` must still be decoded by the caller. */
 export function cleanClientEvent(value: unknown): ClientEvent | undefined {
 	if (!typeIs(value, "table")) return undefined;
