@@ -7,6 +7,7 @@ export { Module } from "./module";
 export type {
 	BuildInfo,
 	ModuleContext,
+	ModuleHelpers,
 	OnInit,
 	OnPhysics,
 	OnPlayerAdded,
@@ -25,6 +26,7 @@ export { startClient, startServer } from "./runtime/start";
 export type { StartOptions, StopGeneration } from "./runtime/start";
 // Module lookup outside constructor injection (Flamework's Dependency<T>()), and Lazy<T> to break cycles.
 export { Dependency, Lazy } from "./runtime/dependency";
+export type { PlainData } from "./plain-data";
 export type { PlayerState } from "./runtime/player-state";
 export { TypeTorch } from "./typetorch";
 export type { BranchChange, TypeTorchApi, TypeTorchFeatures } from "./typetorch";

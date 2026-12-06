@@ -651,6 +651,7 @@ local ids = {
 	team = "server/services/team@TeamService",
 	pvp = "server/services/pvp@PvpService",
 	cooldown = "server/services/cooldown@CooldownService",
+	helper = "test:HelperService",
 	hud = "client/controllers/hud@HudController",
 	missingClient = "client/controllers/menu@MenuController",
 	missingServer = "server/services/vault@VaultService",
@@ -753,6 +754,49 @@ local function serverGame(gen)
 				rec.sameHandle = fw.TypeTorch:playerState("cooldowns.v1", function()
 					return {}
 				end) == self.cooldowns
+			end,
+		}
+	end)
+	addModule(gen, "HelperService", ids.helper, {}, function()
+		return {
+			onInit = function(self)
+				local ctx = self.ctx
+				rec.helpers = ctx
+				rec.heard, rec.ticks, rec.delayed, rec.selfStop = 0, 0, 0, 0
+				rec.signal = Signal("helpers")
+				ctx:connect(rec.signal, function(n)
+					rec.heard += n
+				end)
+				rec.early = ctx:connect(rec.signal, function()
+					rec.heard += 100
+				end)
+				ctx:spawn(function()
+					while true do
+						rec.ticks += 1
+						realTask.wait()
+					end
+				end)
+				ctx:delay(0, function()
+					rec.delayed += 1
+				end)
+				ctx:delay(0.3, function()
+					rec.delayed += 10
+				end)
+				ctx:spawn(function()
+					local cancel
+					cancel = ctx:delay(0, function()
+						rec.selfStop += 1
+						cancel()
+						realTask.wait()
+						rec.selfStop += 10
+					end)
+				end)
+				-- Finished threads leave nothing in the trove.
+				local before = #self.trove.objects
+				for _ = 1, 50 do
+					ctx:spawn(function() end)
+				end
+				rec.troveGrowth = #self.trove.objects - before
 			end,
 		}
 	end)
@@ -970,8 +1014,28 @@ end
 -- Generation 1 stops (a swap) ------------------------------------------------------------------------------------------
 
 do
+	rec1.early()
+	rec1.signal:Fire(1)
+	realTask.wait(0.05)
+	check("ctx.connect: the handler runs, and not once its disconnect function was called", rec1.heard == 1, rec1.heard)
+	check("ctx.spawn and ctx.delay run", rec1.ticks > 1 and rec1.delayed % 10 == 1, rec1.delayed)
+	check("ctx.delay: a thread that ends itself stops at its next yield", rec1.selfStop == 1, rec1.selfStop)
+	check("ctx.spawn: finished threads don't grow the trove", rec1.troveGrowth == 0, rec1.troveGrowth)
+	local late = rec1.helpers:delay(0.05, function()
+		rec1.lateRan = true
+	end)
 	gen1.stop({ reason = "deploy" })
-	realTask.wait()
+	late()
+	local ticks = rec1.ticks
+	rec1.signal:Fire(1)
+	rec1.helpers:spawn(function()
+		rec1.afterStop = true
+	end)
+	realTask.wait(0.1)
+	check("swap: ctx.connect is disconnected", rec1.heard == 1 and rec1.signal:count() == 0)
+	check("swap: a ctx.spawn loop ends", rec1.ticks == ticks)
+	check("swap: a pending ctx.delay never runs", rec1.lateRan == nil)
+	check("after the module stopped, ctx.spawn does nothing", rec1.afterStop == nil)
 	check("swap: onStop can still use Dependency<T>()", rec1.stopSeesData == true)
 	local stopped = catch(gen1.fw.Dependency, ids.data)
 	check("after its generation stopped, Dependency<T>() fails clearly", has(stopped, "the generation that ran DataService has stopped"), stopped)

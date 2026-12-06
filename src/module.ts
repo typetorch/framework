@@ -1,5 +1,6 @@
 import { Trove } from "@rbxts/trove";
 import type { ArtifactInfo, Channel, ClientKernel, ServerKernel } from "./kernel";
+import type { PlainData } from "./plain-data";
 import type { PlayerState } from "./runtime/player-state";
 
 /** Lifecycle hooks. Implement the interfaces you need; the runtime calls them in dependency order. */
@@ -43,8 +44,25 @@ export interface BuildInfo {
 	readonly builtAt?: number;
 }
 
+/** An RBXScriptSignal, or anything with its Connect. */
+export interface SignalLike<T extends Callback = Callback> {
+	Connect(this: SignalLike, callback: T): { Disconnect(): void };
+}
+
+/**
+ * Work that ends with the module, so a swap leaves nothing behind. Each returns a function that ends it early. Once the
+ * module has stopped they do nothing.
+ */
+export interface ModuleHelpers {
+	connect<T extends Callback>(signal: SignalLike<T>, handler: (...args: Parameters<T>) => void): () => void;
+	/** `task.spawn`, cancelled when the module stops: a `while (true)` loop in it ends with the generation. */
+	spawn(fn: () => void): () => void;
+	/** `task.delay`, cancelled when the module stops. */
+	delay(seconds: number, fn: () => void): () => void;
+}
+
 /** Everything a module gets from the generation it runs in. */
-export interface ModuleContext {
+export interface ModuleContext extends ModuleHelpers {
 	readonly realm: "server" | "client";
 	readonly artifact: ArtifactInfo;
 	readonly branch?: string;
@@ -53,14 +71,14 @@ export interface ModuleContext {
 	/** Compiled-in git info of the build (from the game's generated build.ts). */
 	readonly build: BuildInfo;
 	readonly kernel: ServerKernel | ClientKernel;
-	/** A table that survives generation swaps. Plain data only: never instances or functions from a generation. */
-	persist<T extends object>(key: string, init: () => T): T;
+	/** A table that survives generation swaps. Plain data only (a compile error otherwise): see `TypeTorch.persist`. */
+	persist<T extends object>(key: string, init: () => T & PlainData<T>): T;
 	/**
 	 * Per-player state that survives swaps, keyed by UserId: `get(player)` (the first call stores `init(player)`),
 	 * `set`, `has`, `delete`. A player's entry is removed when they really leave, never on a swap. Plain data only, like
 	 * `persist`; version the key when the shape changes (`"cooldowns.v2"`). Same as `TypeTorch.playerState`.
 	 */
-	playerState<T>(key: string, init: (player: Player) => T): PlayerState<T>;
+	playerState<T>(key: string, init: (player: Player) => T & PlainData<T>): PlayerState<T>;
 }
 
 /**
