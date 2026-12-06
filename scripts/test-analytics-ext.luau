@@ -440,6 +440,7 @@ textNode("TextBox", "AllowedBox", allowFrame, "hello Other")
 local bothFrame = gui("Frame", "BothFrame", allowFrame)
 bothFrame:SetAttribute("TTPrivate", true)
 textNode("TextBox", "BothBox", bothFrame, "still hidden")
+local taggedLater = textNode("TextLabel", "TaggedLater", zoomed, "visible then private")
 local shop = new("ScreenGui", "Shop", playerGui, { Enabled = false, DisplayOrder = 5, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, AbsolutePosition = Vector2.new(0, 0), AbsoluteSize = Vector2.new(1920, 1080) })
 gui("Frame", "ShopPanel", shop)
 local dev = new("ScreenGui", "TypeTorchDev", playerGui, { Enabled = true, DisplayOrder = 99, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, AbsolutePosition = Vector2.new(0, 0), AbsoluteSize = Vector2.new(1920, 1080) })
@@ -652,7 +653,13 @@ myAnimator:Stop(mySwing)
 panel:Set("Visible", false)
 untrackZombie()
 input()
-frames(1)
+frames(0.5)
+-- Audit S1: a label tagged TTPrivate while hidden comes back blank (its own attribute is read again when re-sent).
+taggedLater:Set("Visible", false)
+frames(0.3)
+taggedLater:SetAttribute("TTPrivate", true)
+taggedLater:Set("Visible", true)
+frames(0.2)
 frames(9) -- past 10 s: a chunk
 check("a chunk after ~10 s", #chunks >= 1, #chunks)
 
@@ -835,6 +842,10 @@ for _, text in everyText do
 	end
 end
 check("privacy: no player name, typed text or private text anywhere in the stream", leaked == nil, leaked)
+local taggedFirst = nodeNamed("visible then private")
+check("privacy: tagged TTPrivate while hidden: re-sent with an empty text", taggedFirst ~= nil and #find(20, function(r)
+	return r.id == taggedFirst.id and r.text == ""
+end) >= 1)
 local gone = {}
 for _, record in find(22) do
 	gone[record.id] = true
@@ -914,7 +925,7 @@ check("every Keyframe starts a chunk flagged as one", keyframesFirst and keyfram
 local stats = recorder:takeStats()
 check("stats: bytes per second", stats.xb > 0, stats.xb)
 check("stats: ms numbers", stats.xms >= 0 and stats.xmax >= 0)
-check("stats: visible UI nodes (HUD, Back, Scaled + 3, HiddenHud + Ghost, Highlight, Fade, Zoomed + Zoom + 7 privacy nodes)", stats.xui == 19, stats.xui)
+check("stats: visible UI nodes (HUD, Back, Scaled + 3, HiddenHud + Ghost, Highlight, Fade, Zoomed + Zoom + 8 privacy nodes)", stats.xui == 20, stats.xui)
 recorder:swapOut()
 check("swap sends the chunk", chunks[#chunks].why == "swap")
 recorder:finish("window")

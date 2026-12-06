@@ -1166,7 +1166,7 @@ export class ExtRecorder {
 				node.scale = scale;
 				const slow = !node.sent || (this.uiPasses + node.id) % SLOW_PASSES === 0;
 				// Audit S1: privacy attributes inherit like the scale (the parent's bits are this pass's).
-				if (slow && node.sent) node.ownPrivacy = ownPrivacyOf(instance);
+				if (slow) node.ownPrivacy = ownPrivacyOf(instance);
 				node.privacy = (node.screen ? 0 : (node.parentNode?.privacy ?? 0)) | node.ownPrivacy | node.folderPrivacy;
 				let mask = this.readFast(node);
 				if (slow) mask = mask | this.readSlow(node);
