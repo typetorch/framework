@@ -903,8 +903,13 @@ export class ServerAnalytics {
 	 * Writes the record (first join, leave). Keeps a pid another server wrote first; returns the stored pid. `played`
 	 * (seconds, at a leave) is added to `play`; a record without `play` (older frameworks) keeps none (unknown), and a
 	 * new record starts it at `played` (0 at the first join).
+	 *
+	 * Framework 0.7.6 (audit, erasure resurrection): `erased` given (a leave) means the record must already exist with
+	 * this `pid`, as this session loaded or created it. A missing record (a Right to Erasure deleted `p/<UserId>` while
+	 * the player was here) or another pid (erased, then created again by a later join elsewhere) is not written: the
+	 * UpdateAsync is cancelled and `erased()` runs, so the pid <-> UserId link is never recreated.
 	 */
-	private writeRecord(userId: number, pid: string, first: number, played = 0): string | undefined {
+	private writeRecord(userId: number, pid: string, first: number, played = 0, erased?: () => void): string | undefined {
 		const store = this.dataStore();
 		if (!store) return undefined;
 		const now = os.time();
@@ -914,9 +919,17 @@ export class ServerAnalytics {
 			this.countBudget("datastore", "read");
 			this.countBudget("datastore", "write");
 			let stored = pid;
+			let gone = false;
 			const [ok] = pcall(() =>
 				store.UpdateAsync(`p/${userId}`, (old: unknown) => {
 					const record = typeIs(old, "table") ? (old as Partial<PlayerRecord>) : undefined;
+					const valid = record !== undefined && typeIs(record.pid, "string") && record.pid.size() >= 8;
+					if (erased !== undefined && (!valid || record!.pid !== pid)) {
+						gone = true;
+						// nil cancels the UpdateAsync: nothing is written.
+						return $tuple(undefined as unknown as PlayerRecord);
+					}
+					gone = false;
 					if (record && typeIs(record.pid, "string") && record.pid.size() >= 8) {
 						stored = record.pid;
 						const play = playOf(record.play);
@@ -931,10 +944,33 @@ export class ServerAnalytics {
 					return $tuple({ pid, first, last: now, play: played });
 				}),
 			);
-			if (ok) return stored;
+			if (ok) {
+				if (gone) {
+					erased!();
+					return undefined;
+				}
+				return stored;
+			}
 			task.wait(attempt * 2);
 		}
 		return undefined;
+	}
+
+	/**
+	 * Audit (erasure resurrection): the player's record was erased while they played. Their queued identity rows (the
+	 * pid <-> UserId link the backend just deleted) and their queued events go, so nothing re-links or adds to the pid.
+	 */
+	private forgetErased(userId: number, pid: string) {
+		const identities = this.identityList();
+		const keptIdentities = identities.filter((row) => row.uid !== userId);
+		const droppedIdentities = identities.size() - keptIdentities.size();
+		this.store.identities = keptIdentities;
+		const rows = this.store.events.rows;
+		const keptRows = rows.filter((row) => row.pid !== pid);
+		const droppedRows = rows.size() - keptRows.size();
+		rows.clear();
+		for (const row of keptRows) rows.push(row);
+		print(`[analytics] a leaving player's record was erased (Right to Erasure): not recreated; dropped ${droppedIdentities} queued identity and ${droppedRows} queued event rows`);
 	}
 
 	/**
@@ -1254,7 +1290,8 @@ export class ServerAnalytics {
 		if (session.ready && !session.temp) {
 			const userId = player.UserId;
 			const played = math.clamp(math.floor((now - session.joinedAt) / 1000), 0, PLAY_SESSION_MAX);
-			task.spawn(() => this.writeRecord(userId, session.pid, session.first > 0 ? session.first : os.time(), played));
+			const pid = session.pid;
+			task.spawn(() => this.writeRecord(userId, pid, session.first > 0 ? session.first : os.time(), played, () => this.forgetErased(userId, pid)));
 		}
 	}
 

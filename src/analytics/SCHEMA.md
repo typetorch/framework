@@ -366,8 +366,11 @@ DataStore `TypeTorchAnalytics`, key `p/<UserId>` -> `{ "pid": "<32 hex>", "first
 first) and one at leave (`last`, and the session's seconds added to `play` in the same UpdateAsync). `play` (framework
 0.7.2) is the total playtime: a new record starts at 0; a record from an older framework has none and gets none
 (unknown, never guessed). A Right to Erasure request deletes the key, which removes this pid <-> UserId link; rows left
-behind are unlinked, not anonymous (an extended recording still shows any names that were on screen). The analytics
-server also keeps pid -> UserId from identity rows (above), which its erasure webhook uses and deletes.
+behind are unlinked, not anonymous. The analytics server also keeps pid -> UserId from identity rows (above), which its
+erasure webhook uses and deletes. Framework 0.7.6: the leave's UpdateAsync only updates a record that still holds the
+session's pid; a missing record (erased while the player was here) or another pid is not written again, and that
+player's queued identity and event rows are dropped, so the link is never recreated. Rows already in flight and
+servers the player isn't on are not told (no erasure signal reaches game servers).
 
 ## Suggested Basin stream schemas
 

@@ -1179,6 +1179,38 @@ do
 	check("ext: play added at the leave", records["p/301"].play ~= nil and records["p/301"].play >= 0 and records["p/301"].play < 10, records["p/301"].play)
 	check("ext: play adds up", records["p/303"].play ~= nil and records["p/303"].play >= 30 and records["p/303"].play < 40, records["p/303"].play)
 	check("ext: a record without play keeps none", records["p/304"].play == nil and records["p/304"].last ~= nil)
+
+	-- Audit (erasure resurrection, 0.7.6): a Right to Erasure deletes p/<UserId> while the player plays. Their leave
+	-- does not write the record again, and their queued identity and event rows go.
+	local function countFor(list, field, value)
+		local count = 0
+		for _, row in list or {} do
+			if row[field] == value then
+				count += 1
+			end
+		end
+		return count
+	end
+	check("erasure: before, an identity and events for the player are queued", countFor(store().identities, "uid", 302) >= 1 and countFor(store().events.rows, "pid", offPid) >= 1)
+	records["p/302"] = nil
+	table.remove(PlayersService.list, table.find(PlayersService.list, off))
+	PlayersService.PlayerRemoving:Fire(off)
+	task.wait(0.2)
+	check("erasure: the leave does not recreate the record", records["p/302"] == nil)
+	check("erasure: their identity rows are dropped", countFor(store().identities, "uid", 302) == 0)
+	check("erasure: their queued events (the leave row too) are dropped", countFor(store().events.rows, "pid", offPid) == 0)
+	check("erasure: other players' rows stay", countFor(store().events.rows, "pid", onPid) >= 1)
+	-- Erased and created again by a later join elsewhere (another pid): this session's leave leaves it alone.
+	local again = makePlayer(306, "ExtAgain")
+	table.insert(PlayersService.list, again)
+	PlayersService.PlayerAdded:Fire(again)
+	task.wait(0.3)
+	local againPid = records["p/306"] and records["p/306"].pid
+	records["p/306"] = { pid = "otherpid00000000000000000000306", first = 5, last = 5, play = 7 }
+	table.remove(PlayersService.list, table.find(PlayersService.list, again))
+	PlayersService.PlayerRemoving:Fire(again)
+	task.wait(0.2)
+	check("erasure: a record recreated with another pid is not touched", againPid ~= nil and records["p/306"].pid == "otherpid00000000000000000000306" and records["p/306"].last == 5 and records["p/306"].play == 7)
 	troveX:clean()
 
 	-- No experiment in the settings: nobody gets extended recording, nobody is stamped.
