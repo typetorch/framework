@@ -19,6 +19,7 @@ local C = load("analytics/codec.luau")
 local K = load("analytics/sinks.luau")
 local P = load("analytics/protocol.luau")
 local H = load("analytics/hints.luau")
+local U = load("analytics/ui-privacy.luau")
 
 local passed, failed = 0, 0
 local function check(label, condition, detail)
@@ -526,6 +527,21 @@ check("device: VR wins over everything", device({ vr = true, tenFoot = true, tou
 check("device: nothing known", device({}) == "unknown")
 check("hello load", P.cleanHello({ load = 3.14159 }).load == 3.1)
 check("event ok", P.cleanClientEvent({ 100, "custom", "quest_done", "{}" }) ~= nil)
+-- Audit S1 (0.7.6): UI text privacy (ui-privacy.ts).
+do
+	local names = U.playerNames({ { Name = "player", DisplayName = "play" }, { Name = "Bo", DisplayName = "Robert" }, { Name = "Rob", DisplayName = "Rob" } })
+	check("names: 3+ chars, distinct, longest first", #names == 4 and names[1] == "Robert" and names[2] == "player" and table.find(names, "Bo") == nil, table.concat(names, ","))
+	check("scrub: a player named 'player' doesn't loop or re-match", U.scrubNames("player and play", names) == "@player and @player")
+	check("scrub: longest at the same spot (Robert, not Rob + ert)", U.scrubNames("Robert and Rob!", names) == "@player and @player!")
+	check("scrub: plain match (pattern characters are text)", U.scrubNames("a.b% x", { "a.b%" }) == "@player x")
+	check("scrub: no names, no change", U.scrubNames("Robert", {}) == "Robert" and U.scrubNames("nothing here", names) == "nothing here")
+	check("recorded: TextBox '' by default", U.recordedText("Robert typed", true, 0, names) == "")
+	check("recorded: TextBox with TTRecordText (names still replaced)", U.recordedText("Robert typed", true, U.UI_RECORD_TEXT, names) == "@player typed")
+	check("recorded: private beats record-text", U.recordedText("x", true, U.UI_RECORD_TEXT + U.UI_PRIVATE, names) == "" and U.recordedText("x", false, U.UI_PRIVATE, names) == "")
+	check("privacyBits: only true counts", U.privacyBits(function(n)
+		return if n == "TTPrivate" then true else "true"
+	end) == U.UI_PRIVATE)
+end
 -- Audit S2 (0.7.6): "ev" batches are plain arrays of at most CLIENT_BATCH_MAX; dictionaries never pass.
 do
 	local fifty = table.create(50, "x")

@@ -202,7 +202,11 @@ UI classes: 0 ScreenGui (its `order` field = DisplayOrder; rect = the screen), 1
 TextBox, 5 ImageLabel, 6 ImageButton, 7 ScrollingFrame, 8 ViewportFrame (drawn as an empty box), 9 CanvasGroup, 10
 VideoFrame (empty box). Other GuiObjects as 1. Recorded: every enabled ScreenGui in PlayerGui except the framework's own
 (`TypeTorch*`) and Roblox's `Freecam`, `BubbleChat`, `Chat`, `ProximityPrompts`, `RbxCameraUI`; GuiObjects inside
-Folders count as children of the nearest GuiObject above. At most 4000 nodes; ids are reused after a UiGone.
+Folders count as children of the nearest GuiObject above. At most 4000 nodes; ids are reused after a UiGone. Privacy
+(framework 0.7.6): a TextBox's `text` is `""` unless `TTRecordText = true` is set on it or an ancestor; `TTPrivate = true`
+on an element or an ancestor (Folders and the ScreenGui count) makes every `text` inside `""`; in all other texts, each
+current player's Name and DisplayName (3+ characters, exact) is replaced by `@player`. The format is unchanged (a
+masked text is an ordinary empty string).
 
 UI fields (mask bits). A UiNode sends the fields of its class: a ScreenGui `rect` and `order`; every GuiObject
 `rect`, `order`, `background`; text classes `text` and `textStyle`; image classes `image` and `imageStyle`. The rest
