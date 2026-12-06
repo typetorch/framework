@@ -96,6 +96,9 @@ end
 check("only the contract's fields", extra == nil, extra)
 local plain = A.auditBody({ at = 1, user = 1, name = "x", place = 1, job = "", branch = "b", artifact = "a", requestId = "r", description = "short", sha256 = "h", outcome = "ok" })
 check("optional conversation / error / ms / session left out", plain.conversation == nil and plain.error == nil and plain.ms == nil and plain.session == nil and plain.description == "short")
+local capped = A.auditBody({ at = 1, user = 1, name = string.rep("n", 100) .. "\0", place = 1, job = string.rep("j", 100), branch = "b\0r", artifact = string.rep("a", 200), session = string.rep("s", 200), requestId = "r", conversationId = string.rep("c", 200), description = "a\0b", sha256 = "h", outcome = "ok" })
+check("backend#94 caps: name / job / branch 64, artifact / session / conversation 128", #capped.name == 64 and #capped.job == 64 and #capped.artifact == 128 and #capped.session == 128 and #capped.conversation == 128)
+check("no NUL characters", capped.branch == "br" and capped.description == "ab" and not string.find(capped.name, "\0", 1, true))
 local withConversation = A.auditBody({ at = 1, user = 1, name = "x", place = 1, job = "", branch = "b", artifact = "a", requestId = "r", conversationId = "conv-1", description = "", sha256 = "h", outcome = "denied" })
 check("conversation kept", withConversation.conversation == "conv-1" and withConversation.outcome == "denied")
 

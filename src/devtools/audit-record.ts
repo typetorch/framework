@@ -15,6 +15,8 @@ export const AUDIT_KEY_MAX = 50;
 /** Characters of the description and the error kept. */
 export const AUDIT_TEXT_MAX = 500;
 export const AUDIT_PATH = "/v1/fleet/audit";
+/** The longest Retry-After (seconds) a 429 answer is waited for before the one retry; longer: the DataStore at once. */
+export const AUDIT_RETRY_MAX = 30;
 
 export type AuditOutcome = "ok" | "error" | "denied" | "timeout";
 
@@ -83,8 +85,9 @@ export function auditTarget(backend: unknown, fleet: unknown, decode: (text: str
 	return { url: `${old.url.gsub("/+$", "")[0]}${AUDIT_PATH}`, key: secret };
 }
 
-/** `text` cut to `max` bytes at a UTF-8 character boundary. */
+/** `text` without NUL characters (the backend refuses them), cut to `max` bytes at a UTF-8 character boundary. */
 function cut(text: string, max: number): string {
+	text = text.gsub("%z", "")[0];
 	if (text.size() <= max) return text;
 	let at = max;
 	// Continuation bytes are 0x80-0xBF: step back to the start of the character the cut would split.
@@ -114,21 +117,25 @@ export interface AuditFields {
 	ms?: number;
 }
 
-/** The record, exactly the backend's contract: texts cut, optional fields left out when missing. */
+/**
+ * The record, exactly the backend's contract (backend#94: unknown fields are refused): optional fields left out when
+ * missing; strings without NUL and within the backend's caps (name / job / branch 64; artifact / session / request /
+ * conversation 128, request cut to 64 as before; description / error 500).
+ */
 export function auditBody(fields: AuditFields): AuditBody {
 	return {
 		v: 1,
 		kind: "run_luau",
 		at: fields.at,
 		user: fields.user,
-		name: fields.name,
+		name: cut(fields.name, 64),
 		place: fields.place,
-		job: fields.job,
-		branch: fields.branch,
-		artifact: fields.artifact,
-		session: fields.session,
-		request: fields.requestId.sub(1, 64),
-		conversation: fields.conversationId !== undefined ? fields.conversationId.sub(1, 64) : undefined,
+		job: cut(fields.job, 64),
+		branch: cut(fields.branch, 64),
+		artifact: cut(fields.artifact, 128),
+		session: fields.session !== undefined ? cut(fields.session, 128) : undefined,
+		request: cut(fields.requestId, 64),
+		conversation: fields.conversationId !== undefined ? cut(fields.conversationId, 128) : undefined,
 		description: cut(fields.description, AUDIT_TEXT_MAX),
 		sha256: fields.sha256,
 		outcome: fields.outcome,

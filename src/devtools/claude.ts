@@ -39,8 +39,8 @@ import { DevAccess } from "./access";
 import { ToolboxGate, cleanTiles, insertsFor, newToolboxStore, removeToolboxInsert, toolboxInsert, type ToolboxAsk, type ToolboxStore } from "./toolbox-server";
 import { CODE_ALPHABET, CODE_LENGTH, CODE_SECRET_LENGTH, codeFingerprint, sha256 } from "./sha256";
 import { FRAMEWORK_VERSION } from "../version";
-import { auditBody, auditKey, auditTarget, type AuditBody, type AuditOutcome, type AuditTarget } from "./audit-record";
-import { takeToken } from "../analytics/queue";
+import { AUDIT_RETRY_MAX, auditBody, auditKey, auditTarget, type AuditBody, type AuditOutcome, type AuditTarget } from "./audit-record";
+import { retryAfterSeconds, takeToken } from "../analytics/queue";
 
 /**
  * Game side of `typetorch remote-claude` (plans/11). A dev's machine announces a session over MessagingService; this
@@ -1430,17 +1430,30 @@ export function registerRemoteClaude(kernel: ServerKernel, trove: Trove, ops: Ma
 				countBudget(kernel, "devtools", "http", "audit");
 				const [encoded, body] = pcall(() => HttpService.JSONEncode(record));
 				if (encoded) {
-					const [ok, response] = pcall(() =>
-						HttpService.RequestAsync({
-							Url: target!.url,
-							Method: "POST",
-							Headers: { "Content-Type": "application/json", Authorization: `Bearer ${target!.key}` },
-							Body: body,
-						}),
-					);
-					if (ok && response.Success) return;
-					// Never the key or the body; the status only.
-					$warn(`[claude] run_luau audit POST failed (${ok ? `HTTP ${response.StatusCode}` : "no response"}); saving it in the DataStore`);
+					const post = (): RequestAsyncResponse | undefined => {
+						const [ok, response] = pcall(() =>
+							HttpService.RequestAsync({
+								Url: target!.url,
+								Method: "POST",
+								Headers: { "Content-Type": "application/json", Authorization: `Bearer ${target!.key}` },
+								Body: body,
+							}),
+						);
+						return ok ? response : undefined;
+					};
+					let response = post();
+					// 429 (backend#94: 120/min per key, 60/min per JobId): one retry after its Retry-After, when short.
+					if (response !== undefined && response.StatusCode === 429) {
+						const wait = retryAfterSeconds(429, response.Headers);
+						if (wait !== undefined && wait <= AUDIT_RETRY_MAX) {
+							task.wait(wait);
+							countBudget(kernel, "devtools", "http", "audit");
+							response = post();
+						}
+					}
+					if (response !== undefined && response.Success) return;
+					// Never the key or the body; the status only. 404: an older backend without the route.
+					$warn(`[claude] run_luau audit POST failed (${response !== undefined ? `HTTP ${response.StatusCode}` : "no response"}); saving it in the DataStore`);
 				}
 			}
 			auditToDataStore(record);
