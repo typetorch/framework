@@ -20,6 +20,7 @@ import {
 	DEVLOGS_MAX_ENTRIES,
 	DEVLOGS_REQUEST,
 	DEVLOGS_RESPONSE,
+	newestLogs,
 	DevOp,
 	ModuleSummary,
 	NetStat,
@@ -347,7 +348,7 @@ export function startDevtoolsServer(kernel: ServerKernel, dispatcher: ServerDisp
 	ops.set("assets", () => assetReport());
 
 	// Another player's client logs (Logs > Others). Dev only (checked for every op), the target must be in this
-	// server, one request per dev every 2 s; the target's framework answers on DEVLOGS_RESPONSE within 5 s.
+	// server, one request per dev every 2 s; the target's kernel client (kernel 0.5.10+) or framework answers within 5 s.
 	let nextLogRequest = math.random(1, 2 ** 30);
 	const pendingLogs = new Map<number, { target: Player; thread: thread; timeout: thread }>();
 	const lastLogRequest = new Map<Player, number>();
@@ -359,8 +360,23 @@ export function startDevtoolsServer(kernel: ServerKernel, dispatcher: ServerDisp
 		if (coroutine.status(pending.timeout) === "suspended") task.cancel(pending.timeout);
 		if (coroutine.status(pending.thread) === "suspended") task.spawn(pending.thread, ok, result);
 	};
-	/** Asks `target`'s client for its logs since `since`; yields until it answers (or 5 s pass). */
+	/**
+	 * Asks `target`'s client for its logs since `since`; yields until it answers (or 5 s pass). Kernel 0.5.10+: through
+	 * the kernel's own client (`kernel.clientLogs`, which every player runs: the devtools client only loads for devs
+	 * since on-demand devtools, audit C5); older kernels: this framework's client on DEVLOGS_REQUEST.
+	 */
 	const askClientLogs = (target: Player, since: number): [ok: boolean, result: unknown] => {
+		if (typeIs((kernel as unknown as Record<string, unknown>).clientLogs, "function")) {
+			const [called, answer] = pcall(() => kernel.clientLogs!(target, since));
+			if (!called || !typeIs(answer, "table")) return [false, "no_reply"];
+			if (answer.ok !== true) {
+				// "no_reply: the player's client didn't answer in time" -> "no_reply" (the codes the menus know).
+				const reason = typeIs(answer.error, "string") ? answer.error.match("^([%w_]+)")[0] : undefined;
+				return [false, typeIs(reason, "string") ? reason : "no_reply"];
+			}
+			const logs = newestLogs(answer.entries);
+			return logs !== undefined ? [true, logs] : [false, "bad_reply"];
+		}
 		nextLogRequest += 1;
 		const id = nextLogRequest;
 		const thread = coroutine.running();

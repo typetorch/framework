@@ -1103,6 +1103,15 @@ export interface ServerKernel {
 	 */
 	reserveServer?(options?: ReserveServerOptions): ReserveServerReport;
 
+	/**
+	 * Kernel 0.5.10 (additive): one player's client log ring, asked from the KERNEL's client (kernel channel
+	 * __tt/rdlogs, as the explorer's player.logs), so it works for every player, also those whose client never loads
+	 * the dev tools (on-demand devtools). The newest entries after `since`, oldest first (at most 200 entries / 64 KB,
+	 * texts cut at 600 bytes). Yields up to 5 s; never throws. `error`: "bad_args" | "not_in_server" | "no_reply: ..." |
+	 * "bad_reply: ...". No dev check or rate limit: the caller checks who asks. `clientLogs` doubles as the feature test.
+	 */
+	clientLogs?(player: Player, since?: number): { ok: boolean; entries?: LogEntry[]; error?: string };
+
 	// Kernel 0.3.8 (additive): game messaging and the held roll call topic. `messagingPublish` doubles as the feature
 	// test; a place that doesn't map the kernel's Messaging module has none of them. Game code uses `TypeTorch.messaging`.
 	/**
