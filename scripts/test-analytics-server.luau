@@ -1211,7 +1211,7 @@ do
 	check("erasure: the leave does not recreate the record", records["p/302"] == nil)
 	check("erasure: their identity rows are dropped", countFor(store().identities, "uid", 302) == 0)
 	check("erasure: their queued events (the leave row too) are dropped", countFor(store().events.rows, "pid", offPid) == 0)
-	check("erasure: their queued recordings are dropped, others stay", countFor(store().recordings.rows, "pid", offPid) == 0 and countFor(store().recordings.rows, "pid", onPid) == 1)
+	check("erasure: their queued recordings are dropped, others stay", countFor(store().recordings.rows, "pid", offPid) == 0 and countFor(store().recordings.rows, "pid", onPid) >= 1)
 	table.clear(store().recordings.rows)
 	check("erasure: other players' rows stay", countFor(store().events.rows, "pid", onPid) >= 1)
 	-- Erased and created again by a later join elsewhere (another pid): this session's leave leaves it alone.

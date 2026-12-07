@@ -157,6 +157,9 @@ local PATHS = {
 	["toolbox-server"] = "out/devtools/toolbox-server.luau",
 	sha256 = "out/devtools/sha256.luau",
 	["util/sha256"] = "out/util/sha256.luau",
+	["util/secrets"] = "out/util/secrets.luau",
+	["audit-record"] = "out/devtools/audit-record.luau",
+	queue = "out/analytics/queue.luau",
 }
 local env
 local modules = {}
