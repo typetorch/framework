@@ -137,8 +137,8 @@ return the generation's stop function, which the kernel calls on a swap.
   are other modules, injected by type. Lifecycle: `OnInit` (sequential, dependencies first), `OnStart` (spawned),
   `OnStop` (reverse order), `OnTick`, `OnPhysics`, `OnRender`, `OnPlayerAdded` (replays players already in the server).
   `@Service({ loadOrder: -1 })` breaks ties between modules with no dependency relation (lower first, default 0).
-  `this.ctx` has the realm, artifact, branch, channel, generation, build info, the raw kernel, `persist` and
-  `playerState`. `observePlayers(trove, (player, playerTrove) => ...)` is `OnPlayerAdded` for code outside a module.
+  `this.ctx` has the realm, artifact, branch, channel, generation, build info, the raw kernel, `persist`,
+  `playerState`, and `connect` / `spawn` / `delay` (below). `observePlayers(trove, (player, playerTrove) => ...)` is `OnPlayerAdded` for code outside a module.
 - **Modules outside the constructor:** `Dependency<T>()` (or `TypeTorch.module<T>()`) returns the running module of
   type T from anywhere: a method, a plain class a module built, a command handler. `TypeTorch.tryModule<T>()` returns
   undefined instead of throwing. They work once every module is constructed (from onInit on); in a constructor, a
@@ -157,6 +157,8 @@ return the generation's stop function, which the kernel calls on a swap.
   code's scripts in that time). On a real shutdown every module's `onStop` runs too (the kernel's BindToClose).
 - **Troves:** every module gets `this.trove`; everything it creates or connects goes there, so a swap leaves nothing
   behind. `TypeTorch.persist(key, init)` (or `this.ctx.persist`) keeps plain data across swaps.
+  `this.ctx.connect(signal, fn)`, `this.ctx.spawn(fn)` and `this.ctx.delay(seconds, fn)` end with the module on their
+  own: a `while (true)` loop in `ctx.spawn` can't outlive a swap. Each returns a function that ends it early.
 - **Network:** `createNetwork<C2S, S2C>()` with nested namespaces. The server checks rate limits, shape limits and the
   generated type guard on every client message. `setNetworkLimits({ "chat.say": { maxString: 200 } })` tunes a leaf.
   Requests wait 15 s for the answer: `invokeWithTimeout(5, ...args)` sets it per call, and a leaf's `timeout`
@@ -351,7 +353,9 @@ TypeTorch.runDetached(() => store.StartSessionAsync(`Player_${userId}`)).then((p
   the same table back. Store plain data only: tables, arrays, Maps and Sets of strings, numbers, booleans, and
   Players. Never store functions, class instances, Promises, threads, connections, charm atoms or instances this
   generation created: they keep the old generation's code alive or are destroyed by its trove. Version the key when
-  the shape changes. Keys starting with `__` are reserved.
+  the shape changes. Keys starting with `__` are reserved. Functions, class instances, Promises, threads and
+  connections anywhere in the type are a compile error naming the field (also in `playerState`); Instances aren't
+  checked. To keep one anyway, or in a generic wrapper: `persist<object>(key, init) as T`.
 - **`onSwapOut`** runs synchronously before every module's `onStop`, so modules can still save into `persist`. It
   doesn't run on server shutdown (kernel 0.3.2 runs `onStop` then; on older kernels use `game.BindToClose`).
 - **Kernel versions:** `TypeTorch.features` says what the running kernel supports. Kernel 0.2.2 adds the start
@@ -810,7 +814,8 @@ bun run build   # rbxtsc --type package -> out/
   `scripts/test-modules.luau` runs the real `startServer`/`startClient` of `out/` (with RuntimeLib, Promise, trove and
   t from node_modules) over several generations that share a persist store: `Dependency<T>()`, `TypeTorch.module` /
   `tryModule` and their errors, `Lazy<T>` (parameters and fields, cycles, start order), network `emit` and request
-  timeouts and `playerState` (swaps, leaves).
+  timeouts, `playerState` (swaps, leaves) and the `ctx` helpers. `node_modules/.bin/tsc -p scripts/types` type-checks
+  the `persist` rules.
   `scripts/test-flamework-compat.luau` (same harness) drives `createFlameworkCompat` through each generation's
   dispatcher: connect (one thread per call, guards, Disconnect, troves), fire / except / broadcast / the call
   shorthand, setCallback with values and Promises, predict, a swap, and the client side (invoke, invokeWithTimeout,

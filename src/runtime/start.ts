@@ -7,6 +7,7 @@ import type { ClientKernel, ServerKernel, SwapOutInfo } from "../kernel";
 import type {
 	BuildInfo,
 	ModuleContext,
+	ModuleHelpers,
 	OnInit,
 	OnPhysics,
 	OnPlayerAdded,
@@ -17,6 +18,7 @@ import type {
 } from "../module";
 import { ClientDispatcher, ServerDispatcher, setClientDispatcher, setServerDispatcher } from "../net/runtime";
 import { observePlayers } from "../players";
+import { createModuleHelpers } from "./module-helpers";
 import { bindFeedback } from "../feedback";
 import { bindNotifications } from "../notifications";
 import { Reflect } from "../reflection/reflect";
@@ -135,6 +137,9 @@ function reportToKernel(kernel: ServerKernel | ClientKernel, kind: string, modul
 	return ok && taken === true;
 }
 
+/** `TypeTorch.persist` for the framework's own generic calls, where the plain-data check has no concrete type yet. */
+const persistUnchecked = <T extends object>(key: string, init: () => T): T => TypeTorch.persist<object>(key, init) as T;
+
 function start(realm: "server" | "client", kernel: ServerKernel | ClientKernel, options: StartOptions): StopGeneration {
 	const startedAt = os.clock();
 	const root = new Trove();
@@ -144,8 +149,8 @@ function start(realm: "server" | "client", kernel: ServerKernel | ClientKernel, 
 	// Before anything else, so module top-level code, devtools and modules can use TypeTorch.
 	bindTypeTorch(realm, kernel, options.build ?? {}, root);
 	bindHotAssets(root);
-	bindPlayerStates(root, <T extends object>(key: string, init: () => T) => TypeTorch.persist(key, init));
-	const context: ModuleContext = {
+	bindPlayerStates(root, persistUnchecked);
+	const context: Omit<ModuleContext, keyof ModuleHelpers> = {
 		realm,
 		artifact: kernel.artifact,
 		branch: kernel.branch,
@@ -154,7 +159,7 @@ function start(realm: "server" | "client", kernel: ServerKernel | ClientKernel, 
 		build: options.build ?? {},
 		kernel,
 		persist<T extends object>(key: string, init: () => T): T {
-			return TypeTorch.persist(key, init);
+			return persistUnchecked(key, init);
 		},
 		playerState<T>(key: string, init: (player: Player) => T) {
 			return openPlayerState(key, init);
@@ -238,7 +243,7 @@ function start(realm: "server" | "client", kernel: ServerKernel | ClientKernel, 
 			);
 			const trove = root.extend();
 			(instance as { trove: Trove }).trove = trove;
-			(instance as { ctx: ModuleContext }).ctx = context;
+			(instance as { ctx: ModuleContext }).ctx = { ...context, ...createModuleHelpers(trove) };
 			instances.set(mod.ctor, instance);
 			addModuleInstance(mod.ctor, instance);
 			runningModules.push({

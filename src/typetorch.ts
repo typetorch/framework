@@ -29,6 +29,7 @@ import type { Feedback, FeedbackConfig, FeedbackResult, FeedbackScale } from "./
 import type { Notifications, NotifyOpen, OptInResult } from "./notifications/api";
 import type { Modding } from "./reflection/modding";
 import { resolveModule, tryResolveModule } from "./runtime/dependency";
+import type { PlainData } from "./plain-data";
 import { playerState, type PlayerState } from "./runtime/player-state";
 import { persistKeys } from "./runtime/registry";
 import { hotAsset, type HotAsset } from "./assets/hot-asset";
@@ -130,14 +131,16 @@ export interface TypeTorchApi {
 	 * class instances, Promises, threads, connections, charm atoms or instances this generation created: they hold on
 	 * to the old generation's code (it never gets garbage collected, and its methods are old code) or are destroyed by
 	 * its trove. Version the key (`"shop.v2"`) when the shape changes. Keys starting with `__` are reserved.
+	 * The compiler rejects functions, class instances, Promises, threads and connections, naming the field. To keep one
+	 * anyway, or in a generic wrapper: `persist<object>(key, init) as T`.
 	 */
-	persist<T extends object>(key: string, init: () => T): T;
+	persist<T extends object>(key: string, init: () => T & PlainData<T>): T;
 	/**
 	 * Per-player state that survives swaps, keyed by UserId (same as `ctx.playerState`): `get(player)` stores
 	 * `init(player)` the first time, then `set`, `has`, `delete`. A player's entry is removed when they really leave,
 	 * never on a swap. Plain data only (the `persist` rules). The dev menu shows it under persist, `__playerState`.
 	 */
-	playerState<T>(key: string, init: (player: Player) => T): PlayerState<T>;
+	playerState<T>(key: string, init: (player: Player) => T & PlainData<T>): PlayerState<T>;
 
 	// Modules ----------------------------------------------------------------------------------------------------------
 	/**
