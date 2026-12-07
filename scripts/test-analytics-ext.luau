@@ -105,6 +105,7 @@ local CLASSES = {
 	Frame = { "GuiObject", "GuiBase2d" },
 	TextLabel = { "GuiObject", "GuiBase2d" },
 	TextButton = { "GuiButton", "GuiObject", "GuiBase2d" },
+	TextBox = { "GuiObject", "GuiBase2d" },
 	ImageLabel = { "GuiObject", "GuiBase2d" },
 	UICorner = { "UIComponent" },
 	UIStroke = { "UIComponent" },
@@ -371,6 +372,10 @@ local textProps = {
 	TextStrokeColor3 = Color3.new(0, 0, 0),
 }
 local coins = gui("TextLabel", "Coins", panel, textProps)
+-- 0.7.6 names: a leaderboard row named after another player is left out; long digit runs become #; class names are none
+gui("Frame", "Row_otherShown", panel, { AbsolutePosition = Vector2.new(10, 200) })
+gui("Frame", "Slot12345678", panel, { AbsolutePosition = Vector2.new(10, 300) })
+gui("Frame", "Frame", panel, { AbsolutePosition = Vector2.new(10, 400) })
 local icon = gui("ImageLabel", "Icon", panel, {
 	Image = "rbxassetid://777",
 	ImageColor3 = Color3.new(1, 1, 1),
@@ -421,13 +426,32 @@ new("UIScale", "UIScale", zoomed, { Scale = 1.5 })
 local zoomProps = table.clone(textProps)
 zoomProps.Text, zoomProps.TextSize = "Zoom", 10
 gui("TextLabel", "Zoom", zoomed, zoomProps)
+-- Audit S1 (0.7.6): privacy. A TextBox records "" unless TTRecordText is on it or an ancestor; TTPrivate (on any ancestor,
+-- a Folder too) blanks every text; players' Name / DisplayName (3+ chars) become "@player" ("Me" is too short).
+local function textNode(class, name, parent, text)
+	local props = table.clone(textProps)
+	props.Text = text
+	return gui(class, name, parent, props)
+end
+textNode("TextBox", "Typed", zoomed, "my pin is 1234")
+textNode("TextLabel", "Names", zoomed, "OtherShown beat Me and Other")
+local privateFolder = new("Folder", "PrivateFolder", zoomed)
+privateFolder:SetAttribute("TTPrivate", true)
+textNode("TextLabel", "PrivLabel", privateFolder, "secret words")
+local allowFrame = gui("Frame", "AllowFrame", zoomed)
+allowFrame:SetAttribute("TTRecordText", true)
+textNode("TextBox", "AllowedBox", allowFrame, "hello Other")
+local bothFrame = gui("Frame", "BothFrame", allowFrame)
+bothFrame:SetAttribute("TTPrivate", true)
+textNode("TextBox", "BothBox", bothFrame, "still hidden")
+local taggedLater = textNode("TextLabel", "TaggedLater", zoomed, "visible then private")
 local shop = new("ScreenGui", "Shop", playerGui, { Enabled = false, DisplayOrder = 5, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, AbsolutePosition = Vector2.new(0, 0), AbsoluteSize = Vector2.new(1920, 1080) })
 gui("Frame", "ShopPanel", shop)
 local dev = new("ScreenGui", "TypeTorchDev", playerGui, { Enabled = true, DisplayOrder = 99, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, AbsolutePosition = Vector2.new(0, 0), AbsoluteSize = Vector2.new(1920, 1080) })
 gui("Frame", "DevPanel", dev)
 
-local localPlayer = new("Player", "Me", nil, { Character = me, CharacterAdded = Signal(), UserId = 1 })
-local otherPlayer = new("Player", "Other", nil, { Character = other, UserId = 2 })
+local localPlayer = new("Player", "Me", nil, { Character = me, CharacterAdded = Signal(), UserId = 1, DisplayName = "Me" })
+local otherPlayer = new("Player", "Other", nil, { Character = other, UserId = 2, DisplayName = "OtherShown" })
 local camera = { CFrame = CFrame.new(Vector3.new(0, 10, 10), Vector3.new(0, 3, 0)), ViewportSize = Vector2.new(1920, 1080), FieldOfView = 70 }
 
 local fakeNow = 1000
@@ -445,6 +469,8 @@ local services = {
 		GetPlayers = function()
 			return { localPlayer, otherPlayer }
 		end,
+		PlayerAdded = Signal(),
+		PlayerRemoving = Signal(),
 		GetPlayerFromCharacter = function()
 			return nil
 		end,
@@ -631,7 +657,13 @@ myAnimator:Stop(mySwing)
 panel:Set("Visible", false)
 untrackZombie()
 input()
-frames(1)
+frames(0.5)
+-- Audit S1: a label tagged TTPrivate while hidden comes back blank (its own attribute is read again when re-sent).
+taggedLater:Set("Visible", false)
+frames(0.3)
+taggedLater:SetAttribute("TTPrivate", true)
+taggedLater:Set("Visible", true)
+frames(0.2)
 frames(9) -- past 10 s: a chunk
 check("a chunk after ~10 s", #chunks >= 1, #chunks)
 
@@ -722,6 +754,13 @@ for _, node in nodes do
 		textNode = node
 	end
 end
+check("UiNode names (0.7.6): HUD, Coins; a player's name left out; digits as #; a class name is none", #find(20, function(r)
+	return r.class == 0 and r.name == "HUD"
+end) == 1 and textNode and textNode.name == "Coins" and #find(20, function(r)
+	return r.name == "Slot#"
+end) == 1 and #find(20, function(r)
+	return r.name ~= nil and (string.find(string.lower(r.name), "other") ~= nil or r.name == "Frame")
+end) == 0)
 check("UiNode: the HUD ScreenGui", #find(20, function(r)
 	return r.class == 0 and r.parent == 65535 and r.order == 2
 end) == 1)
@@ -756,7 +795,7 @@ end
 local dollar = nodeNamed("$")
 check("UIScale: TextSize 16 under a 2x UIScale is drawn at 32", dollar and dollar.textSize == 32 and dollar.textScale == 2, dollar and dollar.textSize)
 check("UIScale: nested scales multiply (2 x 0.5 = 1: no textScale)", nodeNamed("Half") and nodeNamed("Half").textSize == 20 and nodeNamed("Half").textScale == nil)
-check("UIScale: unscaled text sends no textScale", textNode and textNode.textScale == nil and textNode.more == nil)
+check("UIScale: unscaled text sends no textScale", textNode and textNode.textScale == nil and bit32.band(textNode.more or 0, 2) == 0)
 check("UIScale under a ScreenGui scales the whole screen (10 x 1.5 = 15)", nodeNamed("Zoom") and nodeNamed("Zoom").textSize == 15 and nodeNamed("Zoom").textScale == 1.5)
 check("UIScale 0: hidden HUD text has size 0", nodeNamed("Ghost") and nodeNamed("Ghost").textSize == 0 and nodeNamed("Ghost").textScale == 0)
 local scaledNode = dollar and byId[dollar.parent]
@@ -779,6 +818,50 @@ check("CanvasGroup: GroupTransparency and GroupColor3", fadeNode and fadeNode.gr
 check("CanvasGroup: a GroupTransparency change is seen on the next pass", #find(21, function(r)
 	return fadeNode ~= nil and r.id == fadeNode.id and r.group ~= nil and r.group[1] == 64
 end) == 1)
+-- Audit S1: what the text nodes recorded.
+local function classTexts(class)
+	local list = {}
+	for _, node in find(20, function(r)
+		return r.class == class
+	end) do
+		table.insert(list, node.text)
+	end
+	return list
+end
+local boxTexts = classTexts(4)
+check("privacy: three TextBoxes sent", #boxTexts == 3, #boxTexts)
+check("privacy: a TextBox records '' by default", table.find(boxTexts, "") ~= nil and table.find(boxTexts, "my pin is 1234") == nil)
+check("privacy: TTRecordText on an ancestor records the box, names replaced", table.find(boxTexts, "hello @player") ~= nil)
+check("privacy: TTPrivate wins over TTRecordText", table.find(boxTexts, "still hidden") == nil)
+check("privacy: names in labels become @player (longest first; 'Me' too short)", nodeNamed("@player beat Me and @player") ~= nil)
+check("privacy: a TTPrivate Folder blanks a label inside", nodeNamed("secret words") == nil and nodeNamed("OtherShown beat Me and Other") == nil)
+local everyText = {}
+for _, node in find(20) do
+	if node.text then
+		table.insert(everyText, node.text)
+	end
+end
+for _, node in find(21) do
+	if node.text then
+		table.insert(everyText, node.text)
+	end
+end
+local leaked = nil
+for _, text in everyText do
+	if string.find(text, "Other", 1, true) or string.find(text, "1234", 1, true) or string.find(text, "secret", 1, true) then
+		leaked = text
+	end
+end
+check("privacy: names inside TTPrivate are left out", #find(20, function(r)
+	return r.name == "AllowedBox"
+end) == 1 and #find(20, function(r)
+	return r.name == "PrivLabel" or r.name == "BothBox"
+end) == 0)
+check("privacy: no player name, typed text or private text anywhere in the stream", leaked == nil, leaked)
+local taggedFirst = nodeNamed("visible then private")
+check("privacy: tagged TTPrivate while hidden: re-sent with an empty text", taggedFirst ~= nil and #find(20, function(r)
+	return r.id == taggedFirst.id and r.text == ""
+end) >= 1)
 local gone = {}
 for _, record in find(22) do
 	gone[record.id] = true
@@ -858,7 +941,7 @@ check("every Keyframe starts a chunk flagged as one", keyframesFirst and keyfram
 local stats = recorder:takeStats()
 check("stats: bytes per second", stats.xb > 0, stats.xb)
 check("stats: ms numbers", stats.xms >= 0 and stats.xmax >= 0)
-check("stats: visible UI nodes (HUD, Back, Scaled + 3, HiddenHud + Ghost, Highlight, Fade, Zoomed + Zoom)", stats.xui == 12, stats.xui)
+check("stats: visible UI nodes (HUD, Back, Scaled + 3, HiddenHud + Ghost, Highlight, Fade, Zoomed + Zoom + 8 privacy nodes)", stats.xui == 20, stats.xui)
 recorder:swapOut()
 check("swap sends the chunk", chunks[#chunks].why == "swap")
 recorder:finish("window")

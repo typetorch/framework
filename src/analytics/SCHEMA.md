@@ -202,7 +202,11 @@ UI classes: 0 ScreenGui (its `order` field = DisplayOrder; rect = the screen), 1
 TextBox, 5 ImageLabel, 6 ImageButton, 7 ScrollingFrame, 8 ViewportFrame (drawn as an empty box), 9 CanvasGroup, 10
 VideoFrame (empty box). Other GuiObjects as 1. Recorded: every enabled ScreenGui in PlayerGui except the framework's own
 (`TypeTorch*`) and Roblox's `Freecam`, `BubbleChat`, `Chat`, `ProximityPrompts`, `RbxCameraUI`; GuiObjects inside
-Folders count as children of the nearest GuiObject above. At most 4000 nodes; ids are reused after a UiGone.
+Folders count as children of the nearest GuiObject above. At most 4000 nodes; ids are reused after a UiGone. Privacy
+(framework 0.7.6): a TextBox's `text` is `""` unless `TTRecordText = true` is set on it or an ancestor; `TTPrivate = true`
+on an element or an ancestor (Folders and the ScreenGui count) makes every `text` inside `""`; in all other texts, each
+current player's Name and DisplayName (3+ characters, exact) is replaced by `@player`. The format is unchanged (a
+masked text is an ordinary empty string).
 
 UI fields (mask bits). A UiNode sends the fields of its class: a ScreenGui `rect` and `order`; every GuiObject
 `rect`, `order`, `background`; text classes `text` and `textStyle`; image classes `image` and `imageStyle`. The rest
@@ -232,7 +236,7 @@ refused a record with bytes left over). The u16 mask is now full: later fields g
 | 12 | clip | `u8` ClipsDescendants (ScrollingFrame / CanvasGroup always clip) |
 | 13 | gradient | UIGradient (enabled): `u8 n` keypoints (at most 20) × (`u8 time × 255, u8 r, g, b`), `i16 rotation` (whole degrees). n 0 = none (drawn as a CSS gradient). Colour only: transparency and offset are bit 14 |
 | 14 | gradientAlpha | (0.7.3) the same UIGradient's `u8 n` Transparency keypoints (at most 20) × (`u8 time × 255, u8 transparency × 255`), `i16 offset x × 1000, i16 offset y × 1000` (Offset). n 0 = opaque (every keypoint 0); sent when n > 0 or the offset isn't 0, and as n 0, offset 0 when the gradient goes. A renderer merges both keypoint sets onto one stop list (each interpolated linearly at the other's times), multiplies the alpha with the object's own transparency, and shifts the stops by the offset projected on the gradient's direction |
-| 15 | more | (0.7.3) `u16` second mask, then its fields in bit order. Bit 0 `group`: a CanvasGroup's `u8 GroupTransparency × 255, u8 GroupColor3 r, g, b` (multiplies into the group and every descendant). Bit 1 `textScale`: `u16` × 1000, the product of the UIScales on a text node, its GuiObject ancestors and its ScreenGui (text nodes only, when not 1: for rich text `<font size>` and the text stroke). Higher bits: skipped by the record's length |
+| 15 | more | (0.7.3) `u16` second mask, then its fields in bit order. Bit 0 `group`: a CanvasGroup's `u8 GroupTransparency × 255, u8 GroupColor3 r, g, b` (multiplies into the group and every descendant). Bit 1 `textScale`: `u16` × 1000, the product of the UIScales on a text node, its GuiObject ancestors and its ScreenGui (text nodes only, when not 1: for rich text `<font size>` and the text stroke). Bit 2 `name` (0.7.6): `u16` string id, the instance's Name, so a replay can say `TutorialGuide/Bubble` instead of `ScreenGui[2]/Frame[1]`. Not sent when it is the class name; sent empty (none) when it contains a player's Name, DisplayName or UserId in the server (3+ characters; games name leaderboard rows after players); runs of 6+ digits become `#`; at most 40 characters. Read every 4th pass, like the fonts. Higher bits: skipped by the record's length |
 
 How the UI is read (the cost): structure from one DescendantAdded / DescendantRemoving pair per ScreenGui (no
 per-instance Changed connections); properties polled at `hz` and diffed, time-sliced to `uiBudgetMs` per frame (0.6 of
@@ -366,8 +370,11 @@ DataStore `TypeTorchAnalytics`, key `p/<UserId>` -> `{ "pid": "<32 hex>", "first
 first) and one at leave (`last`, and the session's seconds added to `play` in the same UpdateAsync). `play` (framework
 0.7.2) is the total playtime: a new record starts at 0; a record from an older framework has none and gets none
 (unknown, never guessed). A Right to Erasure request deletes the key, which removes this pid <-> UserId link; rows left
-behind are unlinked, not anonymous (an extended recording still shows any names that were on screen). The analytics
-server also keeps pid -> UserId from identity rows (above), which its erasure webhook uses and deletes.
+behind are unlinked, not anonymous. The analytics server also keeps pid -> UserId from identity rows (above), which its
+erasure webhook uses and deletes. Framework 0.7.6: the leave's UpdateAsync only updates a record that still holds the
+session's pid; a missing record (erased while the player was here) or another pid is not written again, and that
+player's queued identity and event rows are dropped, so the link is never recreated. Rows already in flight and
+servers the player isn't on are not told (no erasure signal reaches game servers).
 
 ## Suggested Basin stream schemas
 

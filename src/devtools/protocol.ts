@@ -1,3 +1,4 @@
+import type { LogEntry } from "../kernel";
 import type { ClaudeImageMeta } from "./claude-images";
 
 /** Dev menu wire format (raw channels on the kernel transport; plans/10). */
@@ -10,6 +11,39 @@ export const DEVLOGS_RESPONSE = "__tt/devlogs-res";
 /** What a client sends at most: its newest entries, capped by count and by text bytes. */
 export const DEVLOGS_MAX_ENTRIES = 200;
 export const DEVLOGS_MAX_BYTES = 48 * 1024;
+const DEVLOGS_KINDS = new Set(["output", "info", "warning", "error"]);
+
+/**
+ * The kernel's client log answer (kernel 0.5.10 clientLogs, already checked by the kernel: up to 64 KB) within this
+ * menu's caps (DEVLOGS_MAX_ENTRIES, DEVLOGS_MAX_BYTES; texts cut at 600 bytes, at most 1000 entries looked at),
+ * keeping the NEWEST entries (the server's cleanLogs walks oldest first and would drop them), oldest first.
+ */
+export function newestLogs(value: unknown): LogEntry[] | undefined {
+	if (!typeIs(value, "table")) return undefined;
+	const all = new Array<LogEntry>();
+	let count = 0;
+	for (const [, raw] of pairs(value as object)) {
+		count += 1;
+		if (count > 1000) break;
+		if (!typeIs(raw, "table")) continue;
+		const entry = raw as Partial<LogEntry>;
+		if (!typeIs(entry.i, "number") || !typeIs(entry.t, "number") || !typeIs(entry.text, "string")) continue;
+		const kind = typeIs(entry.kind, "string") && DEVLOGS_KINDS.has(entry.kind) ? entry.kind : "output";
+		all.push({ i: entry.i, t: entry.t, kind, text: entry.text.sub(1, 600) });
+	}
+	all.sort((a, b) => a.i < b.i);
+	const kept = new Array<LogEntry>();
+	let bytes = 0;
+	for (let index = all.size() - 1; index >= 0; index--) {
+		const entry = all[index];
+		bytes += entry.text.size() + 32;
+		if (kept.size() >= DEVLOGS_MAX_ENTRIES || bytes > DEVLOGS_MAX_BYTES) break;
+		kept.push(entry);
+	}
+	const ordered = new Array<LogEntry>();
+	for (let index = kept.size() - 1; index >= 0; index--) ordered.push(kept[index]);
+	return ordered;
+}
 
 export interface DexNode {
 	name: string;

@@ -102,16 +102,33 @@ export interface SinkRequest {
 	url: string;
 	body: string;
 	gzip: boolean;
-	headers: Record<string, string>;
+	/** Header values are strings, or a Secret (secrets store: `Authorization` from a named secret). */
+	headers: Record<string, string | Secret>;
 	/** Rows in the request, per table. */
 	events: number;
 	recordings: number;
 	identities: number;
 }
 
-function headersFor(settings: ResolvedSettings): Record<string, string> {
-	const headers: Record<string, string> = { "Content-Type": "application/json" };
-	if (settings.token !== undefined) headers.Authorization = `Bearer ${settings.token}`;
+/** Secrets store: (secret name) -> Secret or undefined (the server passes util/secrets lookupSecret; tests a fake). */
+export type SecretResolver = (name: string) => Secret | undefined;
+
+/** "Bearer <secret>" when `secretName` resolves, else "Bearer <inline>", else undefined (util/secrets `bearer`, kept pure here). */
+function authorization(secretName: string | undefined, inline: string | undefined, resolve: SecretResolver | undefined): string | Secret | undefined {
+	if (secretName !== undefined && resolve !== undefined) {
+		const [found, secret] = pcall(resolve, secretName);
+		if (found && secret !== undefined) {
+			const [ok, prefixed] = pcall(() => secret.AddPrefix("Bearer "));
+			if (ok) return prefixed;
+		}
+	}
+	return inline !== undefined ? `Bearer ${inline}` : undefined;
+}
+
+function headersFor(settings: ResolvedSettings, resolve: SecretResolver | undefined): Record<string, string | Secret> {
+	const headers: Record<string, string | Secret> = { "Content-Type": "application/json" };
+	const auth = authorization(settings.tokenSecret, settings.token, resolve);
+	if (auth !== undefined) headers.Authorization = auth;
 	return headers;
 }
 
@@ -126,9 +143,10 @@ export function buildRequests(
 	quote: Quote,
 	identities: IdentityRow[] = [],
 	target?: IdentityTarget,
+	resolve?: SecretResolver,
 ): SinkRequest[] {
 	const requests = new Array<SinkRequest>();
-	const headers = headersFor(settings);
+	const headers = headersFor(settings, resolve);
 	if (settings.backend === "duckdb") {
 		if (events.size() === 0 && recordings.size() === 0 && identities.size() === 0) return requests;
 		// Identities ride in the same body, in their own array (never mixed into events).
@@ -147,8 +165,9 @@ export function buildRequests(
 	}
 	// Basin rows can't be deleted, so identities go to the dev's fleet API instead (none without a target).
 	if (identities.size() > 0 && target !== undefined) {
-		const identityHeaders: Record<string, string> = { "Content-Type": "application/json" };
-		if (target.token !== undefined) identityHeaders.Authorization = `Bearer ${target.token}`;
+		const identityHeaders: Record<string, string | Secret> = { "Content-Type": "application/json" };
+		const auth = authorization(target.tokenSecret, target.token, resolve);
+		if (auth !== undefined) identityHeaders.Authorization = auth;
 		const body = `{"identities":${encodeRows(identities, IDENTITY_COLUMNS, quote)}}`;
 		requests.push({ table: "identities", url: target.url, body, gzip: false, headers: identityHeaders, events: 0, recordings: 0, identities: identities.size() });
 	}

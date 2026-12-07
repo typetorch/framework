@@ -207,6 +207,8 @@ export interface ResolvedSettings {
 	events: string;
 	recordings?: string;
 	token?: string;
+	/** Secrets store: the Secrets Store entry preferred over `token` (settings.secrets["backend.key" | "analytics.token"]). */
+	tokenSecret?: string;
 	flushSeconds: number;
 	recordShare: number;
 	recordSeconds: number;
@@ -215,6 +217,8 @@ export interface ResolvedSettings {
 	positions: Set<string>;
 	identity?: string;
 	identityToken?: string;
+	/** Secrets store: preferred over `identityToken` (settings.secrets["analytics.identityToken"]). */
+	identityTokenSecret?: string;
 	joinLaunchPrefix: boolean;
 	joinData: "full" | "summary" | "off";
 	extended: ExtendedSettings;
@@ -303,6 +307,8 @@ export interface AnalyticsStats {
 	dropped: number;
 	/** Rows the backend refused (HTTP 4xx). */
 	rejected: number;
+	/** Framework 0.7.6: recording chunks dropped because the backend refused even one alone (HTTP 413; also in `rejected`). */
+	tooLarge?: number;
 	/** Failed requests in a row (0 after a success). */
 	failures: number;
 	/** Failed requests since the server started, every attempt (across swaps). */

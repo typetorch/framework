@@ -846,7 +846,8 @@ export interface KernelSettings {
 	 */
 	backend?: {
 		url: string;
-		key: string;
+		/** Inline; may be missing when `secrets["backend.key"]` names a Secrets Store entry (secrets store). */
+		key?: string;
 		/**
 		 * Framework 0.7.2 (plans/35 C, optional): separate ingest servers. Analytics events go to <ingest>/v1/ingest
 		 * (same key) instead of <url>/v1/ingest; everything else (and the kernel) keeps `url`.
@@ -860,11 +861,17 @@ export interface KernelSettings {
 		notify?: unknown;
 	};
 	/** The old fleet settings (before `backend`). */
-	fleet?: { url: string; token: string };
+	fleet?: { url: string; token?: string };
 	/** The old analytics sink settings (before `backend`; still the way to a Basin sink). */
 	analytics?: unknown;
 	/** The game's own live values (`typetorch settings set game.<key> <json>`; `TypeTorch.liveConfig`). */
 	game?: Record<string, unknown>;
+	/**
+	 * Secrets store: { [path]: secret name }, e.g. { "backend.key": "typetorch_backend_key" }: the token at `path` lives in
+	 * the experience's Secrets Store (`HttpService.GetSecret`); preferred over an inline value. Names only, never values
+	 * (util/secrets.ts).
+	 */
+	secrets?: Record<string, string>;
 }
 
 /**
@@ -1102,6 +1109,15 @@ export interface ServerKernel {
 	 * Yields. Game code uses `TypeTorch.reserveServer`. `reserveServer` doubles as the feature test.
 	 */
 	reserveServer?(options?: ReserveServerOptions): ReserveServerReport;
+
+	/**
+	 * Kernel 0.5.10 (additive): one player's client log ring, asked from the KERNEL's client (kernel channel
+	 * __tt/rdlogs, as the explorer's player.logs), so it works for every player, also those whose client never loads
+	 * the dev tools (on-demand devtools). The newest entries after `since`, oldest first (at most 200 entries / 64 KB,
+	 * texts cut at 600 bytes). Yields up to 5 s; never throws. `error`: "bad_args" | "not_in_server" | "no_reply: ..." |
+	 * "bad_reply: ...". No dev check or rate limit: the caller checks who asks. `clientLogs` doubles as the feature test.
+	 */
+	clientLogs?(player: Player, since?: number): { ok: boolean; entries?: LogEntry[]; error?: string };
 
 	// Kernel 0.3.8 (additive): game messaging and the held roll call topic. `messagingPublish` doubles as the feature
 	// test; a place that doesn't map the kernel's Messaging module has none of them. Game code uses `TypeTorch.messaging`.

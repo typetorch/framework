@@ -18,6 +18,7 @@ import {
 import { CHUNK_SECONDS, EXT_CHUNK_TARGET_BYTES } from "./protocol";
 import { replayAfkFlag, setReplayActive, trackedEntries, watchServerTracks } from "./replay";
 import type { DeviceKind, ExtendedSettings } from "./schema";
+import { playerNames, privacyBits, recordedText, UI_PRIVATE } from "./ui-privacy";
 
 /**
  * plans/36: the extended recorder (tt-ext-1). Runs next to the tt-rec-1 Recorder in sessions the server picked (the
@@ -30,6 +31,10 @@ import type { DeviceKind, ExtendedSettings } from "./schema";
  * diffed in time slices of `uiBudgetMs` per frame (0.6 of it on phones and tablets): one DescendantAdded / Removing pair
  * per ScreenGui for structure and no per-instance Changed connections. Under 30 fps the UI rate halves, under 20 it
  * pauses. Buffers and lists are reused; os.clock() measures every frame's work for the tech row (xb, xms, xmax, xui).
+ *
+ * Privacy (framework 0.7.6, audit S1; ui-privacy.ts): TextBoxes record "" unless TTRecordText = true is on them or an
+ * ancestor, TTPrivate = true blanks every text of its subtree, and players' names become "@player". The attributes are
+ * read when a node is first seen and on its slow passes (Folders' at a rebuild); the name list on joins and leaves.
  */
 
 /** Persisted across client swaps (ClientStore.ext). */
@@ -152,6 +157,20 @@ interface UiNodeState {
 	visibleNow: boolean;
 	seen: number;
 	v: UiValues;
+	/** Audit S1 (ui-privacy.ts): its own TTRecordText / TTPrivate bits (re-read on slow passes). */
+	ownPrivacy: number;
+	/** The bits of Folders / Configurations between it and its parent node (read at rebuild). */
+	folderPrivacy: number;
+	/** This pass's bits: its own, its folders' and its parent node's. */
+	privacy: number;
+	/** The text as the instance has it, the bits and the name list version its recorded text was made with. */
+	rawText?: string;
+	textPrivacy: number;
+	namesVersion: number;
+}
+
+function ownPrivacyOf(instance: Instance): number {
+	return privacyBits((name) => instance.GetAttribute(name));
 }
 
 function quant(value: number, scale: number): number {
@@ -255,6 +274,8 @@ export class ExtRecorder {
 	private uiDirty = true;
 	private uiStamp = 0;
 	private uiCursor = 0;
+	/** Names, display names and UserIds (lowercase) of every player seen since the recording started, for uiName. */
+	private uiPlayerNames = new Array<string>();
 	private uiPassActive = false;
 	private uiPasses = 0;
 	private uiNextPassAt = 0;
@@ -262,6 +283,9 @@ export class ExtRecorder {
 	private uiVisibleCounting = 0;
 	private uiOrder = 0;
 	private readonly uiScreenTroves = new Map<Instance, Trove>();
+	/** Audit S1: the names of every player seen since it started (longest first) replaced in recorded UI text, and its version. */
+	private names = new Array<string>();
+	private namesVersion = 0;
 
 	constructor(
 		parent: Trove,
@@ -924,6 +948,19 @@ export class ExtRecorder {
 
 	private watchGui(playerGui: Instance) {
 		this.playerGui = playerGui;
+		// Audit S1: the names to replace; DisplayName is fixed for a session, so joins are enough.
+		// A player who left stays in the list: their name can still be on screen (a scoreboard, a kill feed).
+		const seen = new Array<{ Name: string; DisplayName: string }>();
+		const see = (players: Player[]) => {
+			for (const player of players) {
+				seen.push({ Name: player.Name, DisplayName: player.DisplayName });
+				for (const name of [player.Name.lower(), player.DisplayName.lower(), tostring(player.UserId)]) this.uiPlayerNames.push(name);
+			}
+			this.names = playerNames(seen);
+			this.namesVersion += 1;
+		};
+		see(Players.GetPlayers());
+		this.trove.connect(Players.PlayerAdded, (player) => see([player]));
 		const markDirty = () => {
 			this.uiDirty = true;
 		};
@@ -978,13 +1015,21 @@ export class ExtRecorder {
 			visibleNow: false,
 			seen: 0,
 			v: newUiValues(),
+			ownPrivacy: ownPrivacyOf(instance),
+			folderPrivacy: 0,
+			privacy: 0,
+			textPrivacy: 0,
+			namesVersion: -1,
 		};
 		this.uiMap.set(instance, node);
 		return node;
 	}
 
-	/** Depth-first: GuiObject children in draw order (ZIndex, then child order) under `parent`. */
-	private visit(instance: Instance, parent: UiNodeState, global: boolean) {
+	/**
+	 * Depth-first: GuiObject children in draw order (ZIndex, then child order) under `parent`. `folderBits`: the privacy
+	 * attributes of the Folders / Configurations passed through on the way from `parent` (audit S1).
+	 */
+	private visit(instance: Instance, parent: UiNodeState, global: boolean, folderBits = 0) {
 		const guis = new Array<UiNodeState>();
 		const children = instance.GetChildren();
 		for (let index = 0; index < children.size(); index++) {
@@ -994,12 +1039,13 @@ export class ExtRecorder {
 				if (!node) continue;
 				node.zIndex = child.ZIndex;
 				node.sortKey = node.zIndex * 65536 + index;
+				node.folderPrivacy = folderBits;
 				guis.push(node);
 			} else if (child.IsA("UIStroke")) parent.stroke = child;
 			else if (child.IsA("UICorner")) parent.corner = child;
 			else if (child.IsA("UIGradient")) parent.gradient = child;
 			else if (child.IsA("UIScale")) parent.uiScale = child;
-			else if (child.IsA("Folder") || child.IsA("Configuration")) this.visit(child, parent, global);
+			else if (child.IsA("Folder") || child.IsA("Configuration")) this.visit(child, parent, global, folderBits | ownPrivacyOf(child));
 		}
 		if (!global) guis.sort((a, b) => a.sortKey < b.sortKey);
 		for (const node of guis) {
@@ -1040,6 +1086,7 @@ export class ExtRecorder {
 				node.order = this.uiOrder;
 				node.zIndex = gui.DisplayOrder;
 				node.uiScale = undefined; // a UIScale directly under the ScreenGui scales the whole screen (visit picks it up)
+				node.folderPrivacy = 0;
 				this.uiOrder += 1;
 				const first = this.uiNodes.size();
 				this.uiNodes.push(node);
@@ -1125,6 +1172,9 @@ export class ExtRecorder {
 				if (uiScale && uiScale.Parent === instance) scale *= math.max(0, uiScale.Scale);
 				node.scale = scale;
 				const slow = !node.sent || (this.uiPasses + node.id) % SLOW_PASSES === 0;
+				// Audit S1: privacy attributes inherit like the scale (the parent's bits are this pass's).
+				if (slow) node.ownPrivacy = ownPrivacyOf(instance);
+				node.privacy = (node.screen ? 0 : (node.parentNode?.privacy ?? 0)) | node.ownPrivacy | node.folderPrivacy;
 				let mask = this.readFast(node);
 				if (slow) mask = mask | this.readSlow(node);
 				if (!node.sent) {
@@ -1158,8 +1208,9 @@ export class ExtRecorder {
 	 */
 	private nodeMask(node: UiNodeState): number {
 		const v = node.v;
-		if (node.screen) return UiField.Rect | UiField.Order;
-		let mask = UiField.Rect | UiField.Order | UiField.Background;
+		const named = v.name !== "" ? UiField.Name : 0;
+		if (node.screen) return UiField.Rect | UiField.Order | named;
+		let mask = UiField.Rect | UiField.Order | UiField.Background | named;
 		if (v.rot !== 0) mask = mask | UiField.Rotation;
 		if (node.text) mask = mask | UiField.Text | UiField.TextStyle;
 		if (node.image) {
@@ -1226,10 +1277,18 @@ export class ExtRecorder {
 		}
 		if (node.text) {
 			const label = instance as TextLabel;
-			const text = label.Text;
-			if (text !== v.text) {
-				v.text = text;
-				mask = mask | UiField.Text;
+			const raw = label.Text;
+			// Audit S1 (ui-privacy.ts): TextBoxes and TTPrivate subtrees record "", names become "@player". Worked out
+			// again only when the text, the node's privacy bits or the name list changed.
+			if (raw !== node.rawText || node.privacy !== node.textPrivacy || node.namesVersion !== this.namesVersion) {
+				node.rawText = raw;
+				node.textPrivacy = node.privacy;
+				node.namesVersion = this.namesVersion;
+				const text = recordedText(raw, node.cls === UiClass.TextBox, node.privacy, this.names);
+				if (text !== v.text) {
+					v.text = text;
+					mask = mask | UiField.Text;
+				}
 			}
 			const color = label.TextColor3;
 			const tR = quant(color.R, 255);
@@ -1371,15 +1430,39 @@ export class ExtRecorder {
 		return mask;
 	}
 
+	/**
+	 * A node's Name for the wire (0.7.6), so a replay reads "TutorialGuide/Bubble" instead of "ScreenGui[2]/Frame[1]":
+	 * "" when it is the class name; "" when it holds a player's name, display name or UserId in this server (games name
+	 * leaderboard rows after players); digit runs of 6 or more as "#"; at most 40 characters.
+	 */
+	private uiName(instance: Instance): string {
+		const name = instance.Name;
+		if (name === "" || name === instance.ClassName) return "";
+		const lower = name.lower();
+		for (const playerName of this.uiPlayerNames) if (playerName.size() >= 3 && lower.find(playerName, 1, true)[0] !== undefined) return "";
+		let out = name.gsub("%d%d%d%d%d%d+", "#")[0];
+		const [length] = utf8.len(out);
+		// utf8.len answers false (and a position) for invalid UTF-8: cut by bytes then
+		if (!typeIs(length, "number")) out = out.sub(1, 40);
+		else if (length > 40) out = out.sub(1, utf8.offset(out, 41)! - 1);
+		return out;
+	}
+
 	/** Every SLOW_PASSES-th pass (and for a new node): fonts, alignment, slices, stroke, corner, clip, ZIndex. */
 	private readSlow(node: UiNodeState): number {
+		const name = (node.privacy & UI_PRIVATE) !== 0 ? "" : this.uiName(node.instance);
+		let named = 0;
+		if (name !== node.v.name) {
+			node.v.name = name;
+			named = UiField.Name;
+		}
 		if (node.screen) {
 			const order = (node.instance as ScreenGui).DisplayOrder;
 			if (order !== node.zIndex) this.uiDirty = true;
-			return 0;
+			return named;
 		}
 		const v = node.v;
-		let mask = 0;
+		let mask = named;
 		const gui = node.instance as GuiObject;
 		if (gui.ZIndex !== node.zIndex) this.uiDirty = true;
 		if (node.text) {
