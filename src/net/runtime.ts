@@ -22,6 +22,8 @@ import type { LeafLimits } from "./types";
 export const RESPONSE = "__tt/res";
 export const HELLO = "__tt/hello";
 const KICK_AFTER = 300;
+/** The one `stats` key (and rate bucket) of every path no module declared (audit S3); no declared path has spaces. */
+export const UNDECLARED_PATH = "(undeclared paths)";
 const KICK_WINDOW = 10;
 /** Reliable messages kept per player until their client says hello. */
 const QUEUE_MAX = 256;
@@ -242,7 +244,11 @@ export class ServerDispatcher {
 			return;
 		}
 		const packetKind = kind === "r:" ? "invoke" : "fire";
-		const stats = this.stat(path);
+		// Framework 0.7.6 (audit S3): a path nobody declared shares ONE stats entry and one rate bucket per player, so a
+		// client can't grow `stats` (kept for the server's life) or the limiter with made-up paths.
+		const declared = registeredGuards.has(path);
+		const key = declared ? path : UNDECLARED_PATH;
+		const stats = this.stat(key);
 
 		let requestId: unknown;
 		let callArgs = args;
@@ -258,8 +264,8 @@ export class ServerDispatcher {
 			}
 		}
 
-		const limits = { ...DEFAULT_LIMITS, ...(registeredLimits.get(path) ?? {}) };
-		if (!this.limiter.allow(player, path, limits.rate)) {
+		const limits = { ...DEFAULT_LIMITS, ...((declared ? registeredLimits.get(path) : undefined) ?? {}) };
+		if (!this.limiter.allow(player, key, limits.rate)) {
 			stats.rejected += 1;
 			this.strike(player);
 			if (tap) tap.record("in", packetKind, path, callArgs, "limited", "rate limit", player, 9);

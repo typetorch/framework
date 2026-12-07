@@ -8,6 +8,7 @@ import { RateLimiter } from "../net/limits";
 import { AB_KERNEL, AbReply, kernelHasExperiments, NEEDS_KERNEL_AB, PIN_JOBS_PER_MESSAGE, PIN_TOPIC, PinMessage } from "./ab";
 import { versionLess } from "./health";
 import { setRollCallEntry, sharedRollCall } from "../servers";
+import { migrateSetBy } from "./migrate-record";
 
 /**
  * Server half of the dev menu's Manage group (plans/10; "Admin" before framework 0.3.2): players (teleport to, bring,
@@ -34,7 +35,8 @@ import { setRollCallEntry, sharedRollCall } from "../servers";
  *
  * Migrate (`admin.migrate`, see the Migrate section): everyone moves to one new reserved server on this branch (and
  * pin), which starts on the newest place version, so a server on an old kernel gets the new one. Owners on public
- * servers, any dev elsewhere; one migration per server.
+ * servers, any dev elsewhere; one migration per server. The new server's controller (`setBy`, who may reload or
+ * switch it besides owners) is this server's controller, never just the dev who migrated (0.7.6, migrate-record.ts).
  *
  * A/B (`admin.ab`, owners, 2 then 1 per 10 s; kernel 0.2.3): publishes TypeTorch/pin messages (devtools/ab.ts)
  * that pin the chosen servers (by JobId, grouped by branch, 15 per message) or a random percent of one branch's servers
@@ -961,8 +963,19 @@ export function registerAdminOps(
 			reserving = false;
 			error(`reserve failed: ${reserveError}`, 0);
 		}
+		// Audit S7b: the new server's controller (setBy, its "creator" for reload / switch) is THIS server's controller,
+		// never simply the dev who migrates (any dev may migrate a private or reserved server). The record is read the
+		// way the kernel reads it (private/<PrivateServerId> in the registry store); a failed read counts as none.
+		let recordSetBy: unknown;
+		if (kernel.serverType === "private" || kernel.serverType === "reserved") {
+			countBudget(kernel, "devtools", "datastore", "read");
+			const [read, current] = pcall(() => DataStoreService.GetDataStore(MOD_STORE).GetAsync(`private/${game.PrivateServerId}`)[0]);
+			if (read && typeIs(current, "table")) recordSetBy = (current as { setBy?: unknown }).setBy;
+		}
+		const setBy = migrateSetBy(kernel.serverType, recordSetBy, game.PrivateServerOwnerId, player.UserId, actor.owner);
 		// The kernel reads this record at boot (chooseBranch): without it the new server would boot the default branch.
-		const override: Record<string, unknown> = { branch, setBy: player.UserId, setAt: DateTime.now().ToIsoDate(), code };
+		const override: Record<string, unknown> = { branch, setAt: DateTime.now().ToIsoDate(), code };
+		if (setBy !== undefined) override.setBy = setBy;
 		const pin = currentPin();
 		if (pin) override.pin = pin;
 		let written = false;

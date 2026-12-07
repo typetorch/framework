@@ -39,6 +39,9 @@ import { DevAccess } from "./access";
 import { ToolboxGate, cleanTiles, insertsFor, newToolboxStore, removeToolboxInsert, toolboxInsert, type ToolboxAsk, type ToolboxStore } from "./toolbox-server";
 import { CODE_ALPHABET, CODE_LENGTH, CODE_SECRET_LENGTH, codeFingerprint, sha256 } from "./sha256";
 import { FRAMEWORK_VERSION } from "../version";
+import { bearer, secretNameFor } from "../util/secrets";
+import { AUDIT_RETRY_MAX, auditBody, auditKey, auditTarget, type AuditBody, type AuditOutcome, type AuditTarget } from "./audit-record";
+import { retryAfterSeconds, takeToken } from "../analytics/queue";
 
 /**
  * Game side of `typetorch remote-claude` (plans/11). A dev's machine announces a session over MessagingService; this
@@ -105,8 +108,9 @@ import { FRAMEWORK_VERSION } from "../version";
  * LOGS: "My logs" (the client's log history, sent by the client) and "Server logs" (this server's kernel log ring) go
  * to the dev machine as untrusted context, about 64 KB each, newest kept; the dev machine keeps them for that run only.
  *
- * AUDIT (audit M4): every run_luau decision leaves a best-effort DataStore record "TypeTorch"
- * audit/<yyyy-mm-dd>/<JobId>/<n>: who, when, description, SHA-256 of the code and the outcome. Never the code.
+ * AUDIT (audit M4): every run_luau decision leaves a best-effort record: who, when, description, SHA-256 of the code
+ * and the outcome, never the code. Framework 0.7.6: POSTed to <backend.url>/v1/fleet/audit; the DataStore "TypeTorch"
+ * key ra/<yyyymmdd>/<job>/<n> when there is no backend or the POST fails (devtools/audit-record.ts).
  */
 
 const TOPIC = "TypeTorch/remote-claude";
@@ -130,8 +134,11 @@ const PROPOSAL_STATUSES = new Set<string>(["pending", "deploying", "awaiting_app
 const MAX_PROPOSAL_FILES = 50;
 /** Session ids remembered with their URL (a sid is bound to the first URL heard for it). */
 const MAX_BOUND_SIDS = 50;
-/** The kernel registry DataStore; run_luau audit records go under audit/. */
+/** The kernel registry DataStore; run_luau audit records go under ra/ when the backend can't take them. */
 const AUDIT_STORE = "TypeTorch";
+/** The audit POSTs' own HTTP budget (run_luau is rate-limited per dev already): a burst of 5, 20 a minute. */
+const AUDIT_HTTP_BURST = 5;
+const AUDIT_HTTP_PER_MINUTE = 20;
 /** Lines read from the kernel log ring for "Server logs" (the ring holds 500). */
 const SERVER_LOG_LINES = 500;
 /** Events relayed per "claude.events" reply (the dev machine pages at 300). */
@@ -211,7 +218,7 @@ interface Store {
 	execs?: { at: number; user: number; description: string; ok: boolean; error?: string }[];
 	/** Session id -> the first URL heard for it (security audit H1). Added later. */
 	boundUrls?: Map<string, string>;
-	/** run_luau audit records written by this server (the <n> of audit/<date>/<JobId>/<n>). Added later. */
+	/** run_luau audit records this server stored in the DataStore (the <n> of ra/<date>/<job>/<n>). Added later. */
 	auditSeq?: number;
 	/** Creator Store gate (prompts sent with the Toolbox chip, relayed result ids) and inserts (plans/14). Added later. */
 	toolbox?: ToolboxStore;
@@ -1375,19 +1382,29 @@ export function registerRemoteClaude(kernel: ServerKernel, trove: Trove, ops: Ma
 
 	type ToolAnswer = { ok: boolean; output?: string[]; returned?: string; error?: string; data?: string; ms?: number; denied?: boolean };
 
+	/** HTTP budget of the audit POSTs (Roblox: 500 a minute per server for everything): a burst of 5, 20 a minute. */
+	const auditBucket = { tokens: AUDIT_HTTP_BURST, last: os.clock() };
+	/** Stores one record in the DataStore (the fallback): key ra/<yyyymmdd>/<job>/<n> (devtools/audit-record.ts). */
+	const auditToDataStore = (record: AuditBody) => {
+		store.auditSeq = (store.auditSeq ?? 0) + 1;
+		const key = auditKey(os.date("!%Y%m%d"), game.JobId, store.auditSeq);
+		countBudget(kernel, "devtools", "datastore", "write");
+		const [ok, err] = pcall(() => DataStoreService.GetDataStore(AUDIT_STORE).SetAsync(key, record));
+		if (!ok) $warn(`[claude] run_luau audit record not saved (${key}): ${err}`);
+	};
 	/**
-	 * A durable record of one run_luau decision (security audit M4), best effort: DataStore "TypeTorch" key
-	 * audit/<yyyy-mm-dd>/<JobId>/<n> (UTC date, "studio" for Studio's empty JobId, n counts up per server across swaps).
-	 * Who, when, where, the description, the SHA-256 of the code and the outcome: never the code itself.
+	 * A durable record of one run_luau decision (security audit M4), best effort, never the code itself: who, when,
+	 * where, the description, the SHA-256 of the code and the outcome (devtools/audit-record.ts). Framework 0.7.6 (audit
+	 * C1): POSTed to the backend (`<backend.url>/v1/fleet/audit`, the backend key); without a backend, without HTTP
+	 * budget, or when the POST fails (an older backend answers 404), the DataStore "TypeTorch" key
+	 * ra/<yyyymmdd>/<job>/<n> instead (the old audit/<date>/<JobId>/<n> key was over the 50-character limit on every
+	 * live server).
 	 */
 	const audit = (
 		player: Player,
-		run: { description: string; code: string; outcome: "ok" | "error" | "denied" | "timeout"; error?: string; ms?: number; requestId: string; conversationId?: string },
+		run: { description: string; code: string; outcome: AuditOutcome; error?: string; ms?: number; requestId: string; conversationId?: string },
 	) => {
-		store.auditSeq = (store.auditSeq ?? 0) + 1;
-		const key = `audit/${os.date("!%Y-%m-%d")}/${game.JobId !== "" ? game.JobId : "studio"}/${store.auditSeq}`;
-		const record = {
-			v: 1,
+		const record = auditBody({
 			at: os.time(),
 			user: player.UserId,
 			name: player.Name,
@@ -1396,19 +1413,52 @@ export function registerRemoteClaude(kernel: ServerKernel, trove: Trove, ops: Ma
 			branch: kernel.branch,
 			artifact: kernel.artifact.id,
 			session: store.session?.sid.sub(1, 8),
-			request: run.requestId.sub(1, 64),
-			conversation: run.conversationId,
+			requestId: run.requestId,
+			conversationId: run.conversationId,
 			description: run.description,
 			sha256: sha256(run.code),
-			bytes: run.code.size(),
 			outcome: run.outcome,
-			error: run.error?.sub(1, 200),
+			error: run.error,
 			ms: run.ms,
-		};
+		});
 		task.spawn(() => {
-			countBudget(kernel, "devtools", "datastore", "write");
-			const [ok, err] = pcall(() => DataStoreService.GetDataStore(AUDIT_STORE).SetAsync(key, record));
-			if (!ok) $warn(`[claude] run_luau audit record not saved (${key}): ${err}`);
+			let target: AuditTarget | undefined;
+			if (typeIs((kernel as unknown as Record<string, unknown>).settings, "function")) {
+				const [ok, settings] = pcall(() => kernel.settings!());
+				if (ok && typeIs(settings, "table")) target = auditTarget(settings.backend, settings.fleet, (text) => HttpService.JSONDecode(text), (path) => secretNameFor(settings.secrets, path));
+			}
+			const auth = target !== undefined ? bearer(target.secret, target.key) : undefined;
+			if (target !== undefined && auth !== undefined && takeToken(auditBucket, os.clock(), AUDIT_HTTP_BURST, AUDIT_HTTP_PER_MINUTE)) {
+				countBudget(kernel, "devtools", "http", "audit");
+				const [encoded, body] = pcall(() => HttpService.JSONEncode(record));
+				if (encoded) {
+					const post = (): RequestAsyncResponse | undefined => {
+						const [ok, response] = pcall(() =>
+							HttpService.RequestAsync({
+								Url: target!.url,
+								Method: "POST",
+								Headers: { "Content-Type": "application/json", Authorization: auth },
+								Body: body,
+							}),
+						);
+						return ok ? response : undefined;
+					};
+					let response = post();
+					// 429 (backend#94: 120/min per key, 60/min per JobId): one retry after its Retry-After, when short.
+					if (response !== undefined && response.StatusCode === 429) {
+						const wait = retryAfterSeconds(429, response.Headers);
+						if (wait !== undefined && wait <= AUDIT_RETRY_MAX) {
+							task.wait(wait);
+							countBudget(kernel, "devtools", "http", "audit");
+							response = post();
+						}
+					}
+					if (response !== undefined && response.Success) return;
+					// Never the key or the body; the status only. 404: an older backend without the route.
+					$warn(`[claude] run_luau audit POST failed (${response !== undefined ? `HTTP ${response.StatusCode}` : "no response"}); saving it in the DataStore`);
+				}
+			}
+			auditToDataStore(record);
 		});
 	};
 

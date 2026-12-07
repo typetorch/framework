@@ -926,6 +926,66 @@ core1:flushSoon()
 task.wait(1.5)
 check("400: dropped", #store().events.rows == 0 and store().rejected >= 1, store().rejected)
 
+-- Audit C2 (0.7.6): a 413 shrinks the next try; a mixed body splits so events never wait behind a recording the backend
+-- can't take; one recording still refused alone is dropped once and counted; the backoff applies.
+do
+	local template = table.clone(body.recordings[1]) -- (a recording row as the first request sent it)
+	local function recRow(chunk, data)
+		local row = table.clone(template)
+		row.chunk = chunk
+		row.data = data
+		return row
+	end
+	table.insert(store().recordings.rows, recRow(100, "QklHQklH")) -- "BIGBIG": the one the backend refuses
+	table.insert(store().recordings.rows, recRow(101, "AAAA"))
+	table.insert(store().recordings.rows, recRow(102, "AAAB"))
+	core1:track(newbie, "custom", "c2_probe", nil)
+	store().budget.tokens = 3
+	local rejectedBefore = store().rejected
+	local requestsBefore = #requests
+	respond = function(request)
+		if string.find(request.Body, "QklHQklH", 1, true) then
+			return { Success = false, StatusCode = 413, StatusMessage = "Payload Too Large", Body = "" }
+		end
+		return { Success = true, StatusCode = 200, StatusMessage = "OK", Body = "" }
+	end
+	core1:flushSoon()
+	task.wait(1.5)
+	local first = requests[requestsBefore + 1] and serde.decode("json", requests[requestsBefore + 1].Body)
+	check("413: the first body held the event and the 3 recordings", first ~= nil and #first.recordings == 3 and #rowsNamed(first.events, "custom", "c2_probe") == 1, first and #first.recordings)
+	check("413: everything requeued, a failure counted, backing off", #store().recordings.rows == 3 and #rowsNamed(store().events.rows, "custom", "c2_probe") == 1 and store().failures == 1 and core1.backoffUntil > os.clock())
+	check("413: recordings now go alone, the recordings batch halved", core1.separateRecordings == true and core1.batchRecordings == 1, core1.batchRecordings)
+	core1.backoffUntil = 0
+	store().budget.tokens = 3 -- (the HTTP bucket refills at 10 a minute: skip the wait too)
+	core1:flushSoon()
+	task.wait(1.5)
+	local second, third = requests[requestsBefore + 2], requests[requestsBefore + 3]
+	local secondBody = second and serde.decode("json", second.Body)
+	local thirdBody = third and serde.decode("json", third.Body)
+	check("413: next flush sends the events first, without recordings", secondBody ~= nil and #secondBody.recordings == 0 and #rowsNamed(secondBody.events, "custom", "c2_probe") == 1)
+	check("413: then the refused recording alone", thirdBody ~= nil and #thirdBody.events == 0 and #thirdBody.recordings == 1 and thirdBody.recordings[1].chunk == 100)
+	check("413: one recording refused alone is dropped and counted once", store().rejected == rejectedBefore + 1 and core1:stats().tooLarge == 1 and #store().recordings.rows == 2, store().rejected - rejectedBefore)
+	check("413: the event went through", #rowsNamed(store().events.rows, "custom", "c2_probe") == 0)
+	core1.backoffUntil = 0
+	store().budget.tokens = 3 -- (the HTTP bucket refills at 10 a minute: skip the wait too)
+	core1:flushSoon()
+	task.wait(1.5)
+	check("413: the batch grows back by doubling (one recording, then two)", #store().recordings.rows == 1 and core1.batchRecordings == 2, #store().recordings.rows)
+	core1.backoffUntil = 0
+	store().budget.tokens = 3
+	core1:flushSoon()
+	task.wait(1.5)
+	check("413: the other recordings follow", #store().recordings.rows == 0 and store().failures == 0, #store().recordings.rows)
+	local after = #requests
+	core1.backoffUntil = 0
+	store().budget.tokens = 3 -- (the HTTP bucket refills at 10 a minute: skip the wait too)
+	core1:flushSoon()
+	task.wait(1.5)
+	check("413: no loop (nothing left to send)", #requests == after, #requests - after)
+	core1.separateRecordings = false
+	core1.batchRecordings = 50
+end
+
 -- Hot swap with a request in flight ------------------------------------------------------------------------------------
 core1:track(newbie, "custom", "in_flight", nil)
 respond = function()
@@ -1129,6 +1189,42 @@ do
 	check("ext: play added at the leave", records["p/301"].play ~= nil and records["p/301"].play >= 0 and records["p/301"].play < 10, records["p/301"].play)
 	check("ext: play adds up", records["p/303"].play ~= nil and records["p/303"].play >= 30 and records["p/303"].play < 40, records["p/303"].play)
 	check("ext: a record without play keeps none", records["p/304"].play == nil and records["p/304"].last ~= nil)
+
+	-- Audit (erasure resurrection, 0.7.6): a Right to Erasure deletes p/<UserId> while the player plays. Their leave
+	-- does not write the record again, and their queued identity and event rows go.
+	local function countFor(list, field, value)
+		local count = 0
+		for _, row in list or {} do
+			if row[field] == value then
+				count += 1
+			end
+		end
+		return count
+	end
+	table.insert(store().recordings.rows, { pid = offPid })
+	table.insert(store().recordings.rows, { pid = onPid })
+	check("erasure: before, an identity and events for the player are queued", countFor(store().identities, "uid", 302) >= 1 and countFor(store().events.rows, "pid", offPid) >= 1)
+	records["p/302"] = nil
+	table.remove(PlayersService.list, table.find(PlayersService.list, off))
+	PlayersService.PlayerRemoving:Fire(off)
+	task.wait(0.2)
+	check("erasure: the leave does not recreate the record", records["p/302"] == nil)
+	check("erasure: their identity rows are dropped", countFor(store().identities, "uid", 302) == 0)
+	check("erasure: their queued events (the leave row too) are dropped", countFor(store().events.rows, "pid", offPid) == 0)
+	check("erasure: their queued recordings are dropped, others stay", countFor(store().recordings.rows, "pid", offPid) == 0 and countFor(store().recordings.rows, "pid", onPid) >= 1)
+	table.clear(store().recordings.rows)
+	check("erasure: other players' rows stay", countFor(store().events.rows, "pid", onPid) >= 1)
+	-- Erased and created again by a later join elsewhere (another pid): this session's leave leaves it alone.
+	local again = makePlayer(306, "ExtAgain")
+	table.insert(PlayersService.list, again)
+	PlayersService.PlayerAdded:Fire(again)
+	task.wait(0.3)
+	local againPid = records["p/306"] and records["p/306"].pid
+	records["p/306"] = { pid = "otherpid00000000000000000000306", first = 5, last = 5, play = 7 }
+	table.remove(PlayersService.list, table.find(PlayersService.list, again))
+	PlayersService.PlayerRemoving:Fire(again)
+	task.wait(0.2)
+	check("erasure: a record recreated with another pid is not touched", againPid ~= nil and records["p/306"].pid == "otherpid00000000000000000000306" and records["p/306"].last == 5 and records["p/306"].play == 7)
 	troveX:clean()
 
 	-- No experiment in the settings: nobody gets extended recording, nobody is stamped.

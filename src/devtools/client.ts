@@ -104,8 +104,10 @@ import {
  * The dev-only tools follow access.ts (dev rules, or an owner on a public server an owner switched to a dev branch);
  * elsewhere the menu is read-only (the server enforces it; the UI only hides edit controls).
  *
- * Every client (dev or not) also answers the server's DEVLOGS_REQUEST with its recent logs, so a dev can read another
- * player's client logs (Logs > Others). Only the server can ask, and it only asks for devs.
+ * Every client that runs this module also answers the server's DEVLOGS_REQUEST with its recent logs, so a dev can read
+ * another player's client logs (Logs > Others). Only the server can ask, and it only asks for devs. With on-demand
+ * devtools only devs' clients load this module, so on kernel 0.5.10+ the server asks the kernel's own client instead
+ * (`kernel.clientLogs`, every player); this answer stays for older kernels.
  */
 
 const REQUEST_TIMEOUT = 15;
