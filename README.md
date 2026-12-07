@@ -661,7 +661,8 @@ const variant = analytics.experiment("onboarding", ["short", "long"]); // same a
   on the box or an ancestor; `TTPrivate = true` on an element or ancestor (a Folder or the ScreenGui too) blanks every
   text inside, labels included, and wins over `TTRecordText`; in every recorded text, the Name and DisplayName of each
   player in the server (3+ characters, exact match) become `@player`. Other text the game draws (chat it renders
-  itself, bios, codes shown in labels) is recorded as shown: mark such UI `TTPrivate`. Feedback rows keep the text the
+  itself, bios, codes shown in labels) is recorded as shown: mark such UI `TTPrivate`. It also sends the UI instances' names (left out inside
+  `TTPrivate`, or when one holds a player's name, display name or UserId; long digit runs become `#`). Feedback rows keep the text the
   player wrote. Not collected: Roblox chat messages (CoreGui, not
   visible to the recorder); the first-session recording logs no keys while a TextBox or the chat has focus, and
   `tech` error texts have player names replaced by `<player>`.

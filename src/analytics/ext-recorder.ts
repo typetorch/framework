@@ -18,7 +18,7 @@ import {
 import { CHUNK_SECONDS, EXT_CHUNK_TARGET_BYTES } from "./protocol";
 import { replayAfkFlag, setReplayActive, trackedEntries, watchServerTracks } from "./replay";
 import type { DeviceKind, ExtendedSettings } from "./schema";
-import { playerNames, privacyBits, recordedText } from "./ui-privacy";
+import { playerNames, privacyBits, recordedText, UI_PRIVATE } from "./ui-privacy";
 
 /**
  * plans/36: the extended recorder (tt-ext-1). Runs next to the tt-rec-1 Recorder in sessions the server picked (the
@@ -274,6 +274,8 @@ export class ExtRecorder {
 	private uiDirty = true;
 	private uiStamp = 0;
 	private uiCursor = 0;
+	/** Names, display names and UserIds (lowercase) of every player seen since the recording started, for uiName. */
+	private uiPlayerNames = new Array<string>();
 	private uiPassActive = false;
 	private uiPasses = 0;
 	private uiNextPassAt = 0;
@@ -950,7 +952,10 @@ export class ExtRecorder {
 		// A player who left stays in the list: their name can still be on screen (a scoreboard, a kill feed).
 		const seen = new Array<{ Name: string; DisplayName: string }>();
 		const see = (players: Player[]) => {
-			for (const player of players) seen.push({ Name: player.Name, DisplayName: player.DisplayName });
+			for (const player of players) {
+				seen.push({ Name: player.Name, DisplayName: player.DisplayName });
+				for (const name of [player.Name.lower(), player.DisplayName.lower(), tostring(player.UserId)]) this.uiPlayerNames.push(name);
+			}
 			this.names = playerNames(seen);
 			this.namesVersion += 1;
 		};
@@ -1203,8 +1208,9 @@ export class ExtRecorder {
 	 */
 	private nodeMask(node: UiNodeState): number {
 		const v = node.v;
-		if (node.screen) return UiField.Rect | UiField.Order;
-		let mask = UiField.Rect | UiField.Order | UiField.Background;
+		const named = v.name !== "" ? UiField.Name : 0;
+		if (node.screen) return UiField.Rect | UiField.Order | named;
+		let mask = UiField.Rect | UiField.Order | UiField.Background | named;
 		if (v.rot !== 0) mask = mask | UiField.Rotation;
 		if (node.text) mask = mask | UiField.Text | UiField.TextStyle;
 		if (node.image) {
@@ -1424,15 +1430,39 @@ export class ExtRecorder {
 		return mask;
 	}
 
+	/**
+	 * A node's Name for the wire (0.7.6), so a replay reads "TutorialGuide/Bubble" instead of "ScreenGui[2]/Frame[1]":
+	 * "" when it is the class name; "" when it holds a player's name, display name or UserId in this server (games name
+	 * leaderboard rows after players); digit runs of 6 or more as "#"; at most 40 characters.
+	 */
+	private uiName(instance: Instance): string {
+		const name = instance.Name;
+		if (name === "" || name === instance.ClassName) return "";
+		const lower = name.lower();
+		for (const playerName of this.uiPlayerNames) if (playerName.size() >= 3 && lower.find(playerName, 1, true)[0] !== undefined) return "";
+		let out = name.gsub("%d%d%d%d%d%d+", "#")[0];
+		const [length] = utf8.len(out);
+		// utf8.len answers false (and a position) for invalid UTF-8: cut by bytes then
+		if (!typeIs(length, "number")) out = out.sub(1, 40);
+		else if (length > 40) out = out.sub(1, utf8.offset(out, 41)! - 1);
+		return out;
+	}
+
 	/** Every SLOW_PASSES-th pass (and for a new node): fonts, alignment, slices, stroke, corner, clip, ZIndex. */
 	private readSlow(node: UiNodeState): number {
+		const name = (node.privacy & UI_PRIVATE) !== 0 ? "" : this.uiName(node.instance);
+		let named = 0;
+		if (name !== node.v.name) {
+			node.v.name = name;
+			named = UiField.Name;
+		}
 		if (node.screen) {
 			const order = (node.instance as ScreenGui).DisplayOrder;
 			if (order !== node.zIndex) this.uiDirty = true;
-			return 0;
+			return named;
 		}
 		const v = node.v;
-		let mask = 0;
+		let mask = named;
 		const gui = node.instance as GuiObject;
 		if (gui.ZIndex !== node.zIndex) this.uiDirty = true;
 		if (node.text) {
