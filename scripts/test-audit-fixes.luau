@@ -59,6 +59,10 @@ local t3 = A.auditTarget(nil, { url = "https://old.example.com/", token = "tok" 
 check("the old fleet { url, token }", t3 ~= nil and t3.url == "https://old.example.com/v1/fleet/audit" and t3.key == "tok")
 local t4 = A.auditTarget(nil, '{"url":"https://json.example.com","key":"jk"}', decode)
 check("the old fleet as JSON with key", t4 ~= nil and t4.url == "https://json.example.com/v1/fleet/audit" and t4.key == "jk")
+local t5 = A.auditTarget({ url = "https://a.example.com" }, nil, decode, function(path)
+	return if path == "backend.key" then "tt_key" else nil
+end)
+check("backend with only a named secret", t5 ~= nil and t5.key == nil and t5.secret == "tt_key")
 check("bad fleet JSON: none", A.auditTarget(nil, "{not json", decode) == nil)
 check("nothing configured: none", A.auditTarget(nil, nil, decode) == nil)
 

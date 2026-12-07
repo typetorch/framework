@@ -846,7 +846,8 @@ export interface KernelSettings {
 	 */
 	backend?: {
 		url: string;
-		key: string;
+		/** Inline; may be missing when `secrets["backend.key"]` names a Secrets Store entry (secrets store). */
+		key?: string;
 		/**
 		 * Framework 0.7.2 (plans/35 C, optional): separate ingest servers. Analytics events go to <ingest>/v1/ingest
 		 * (same key) instead of <url>/v1/ingest; everything else (and the kernel) keeps `url`.
@@ -860,11 +861,17 @@ export interface KernelSettings {
 		notify?: unknown;
 	};
 	/** The old fleet settings (before `backend`). */
-	fleet?: { url: string; token: string };
+	fleet?: { url: string; token?: string };
 	/** The old analytics sink settings (before `backend`; still the way to a Basin sink). */
 	analytics?: unknown;
 	/** The game's own live values (`typetorch settings set game.<key> <json>`; `TypeTorch.liveConfig`). */
 	game?: Record<string, unknown>;
+	/**
+	 * Secrets store: { [path]: secret name }, e.g. { "backend.key": "typetorch_backend_key" }: the token at `path` lives in
+	 * the experience's Secrets Store (`HttpService.GetSecret`); preferred over an inline value. Names only, never values
+	 * (util/secrets.ts).
+	 */
+	secrets?: Record<string, string>;
 }
 
 /**

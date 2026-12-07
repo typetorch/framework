@@ -39,6 +39,7 @@ import { DevAccess } from "./access";
 import { ToolboxGate, cleanTiles, insertsFor, newToolboxStore, removeToolboxInsert, toolboxInsert, type ToolboxAsk, type ToolboxStore } from "./toolbox-server";
 import { CODE_ALPHABET, CODE_LENGTH, CODE_SECRET_LENGTH, codeFingerprint, sha256 } from "./sha256";
 import { FRAMEWORK_VERSION } from "../version";
+import { bearer, secretNameFor } from "../util/secrets";
 import { AUDIT_RETRY_MAX, auditBody, auditKey, auditTarget, type AuditBody, type AuditOutcome, type AuditTarget } from "./audit-record";
 import { retryAfterSeconds, takeToken } from "../analytics/queue";
 
@@ -1424,9 +1425,10 @@ export function registerRemoteClaude(kernel: ServerKernel, trove: Trove, ops: Ma
 			let target: AuditTarget | undefined;
 			if (typeIs((kernel as unknown as Record<string, unknown>).settings, "function")) {
 				const [ok, settings] = pcall(() => kernel.settings!());
-				if (ok && typeIs(settings, "table")) target = auditTarget(settings.backend, settings.fleet, (text) => HttpService.JSONDecode(text));
+				if (ok && typeIs(settings, "table")) target = auditTarget(settings.backend, settings.fleet, (text) => HttpService.JSONDecode(text), (path) => secretNameFor(settings.secrets, path));
 			}
-			if (target !== undefined && takeToken(auditBucket, os.clock(), AUDIT_HTTP_BURST, AUDIT_HTTP_PER_MINUTE)) {
+			const auth = target !== undefined ? bearer(target.secret, target.key) : undefined;
+			if (target !== undefined && auth !== undefined && takeToken(auditBucket, os.clock(), AUDIT_HTTP_BURST, AUDIT_HTTP_PER_MINUTE)) {
 				countBudget(kernel, "devtools", "http", "audit");
 				const [encoded, body] = pcall(() => HttpService.JSONEncode(record));
 				if (encoded) {
@@ -1435,7 +1437,7 @@ export function registerRemoteClaude(kernel: ServerKernel, trove: Trove, ops: Ma
 							HttpService.RequestAsync({
 								Url: target!.url,
 								Method: "POST",
-								Headers: { "Content-Type": "application/json", Authorization: `Bearer ${target!.key}` },
+								Headers: { "Content-Type": "application/json", Authorization: auth },
 								Body: body,
 							}),
 						);

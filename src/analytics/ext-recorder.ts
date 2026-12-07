@@ -281,7 +281,7 @@ export class ExtRecorder {
 	private uiVisibleCounting = 0;
 	private uiOrder = 0;
 	private readonly uiScreenTroves = new Map<Instance, Trove>();
-	/** Audit S1: the current players' names (longest first) replaced in recorded UI text, and its version. */
+	/** Audit S1: the names of every player seen since it started (longest first) replaced in recorded UI text, and its version. */
 	private names = new Array<string>();
 	private namesVersion = 0;
 
@@ -946,14 +946,16 @@ export class ExtRecorder {
 
 	private watchGui(playerGui: Instance) {
 		this.playerGui = playerGui;
-		// Audit S1: the names to replace; DisplayName is fixed for a session, so joins and leaves are enough.
-		const refreshNames = (leaving?: Player) => {
-			this.names = playerNames(Players.GetPlayers().filter((player) => player !== leaving));
+		// Audit S1: the names to replace; DisplayName is fixed for a session, so joins are enough.
+		// A player who left stays in the list: their name can still be on screen (a scoreboard, a kill feed).
+		const seen = new Array<{ Name: string; DisplayName: string }>();
+		const see = (players: Player[]) => {
+			for (const player of players) seen.push({ Name: player.Name, DisplayName: player.DisplayName });
+			this.names = playerNames(seen);
 			this.namesVersion += 1;
 		};
-		refreshNames();
-		this.trove.connect(Players.PlayerAdded, () => refreshNames());
-		this.trove.connect(Players.PlayerRemoving, (player) => refreshNames(player));
+		see(Players.GetPlayers());
+		this.trove.connect(Players.PlayerAdded, (player) => see([player]));
 		const markDirty = () => {
 			this.uiDirty = true;
 		};

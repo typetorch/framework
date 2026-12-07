@@ -81,6 +81,7 @@ import {
 	type ParsedSettings,
 } from "./settings";
 import { registerAnalyticsStatus } from "./status";
+import { lookupSecret, secretNameFor } from "../util/secrets";
 import { buildRequests, estimateEventBytes, estimateRecordingBytes, type SinkRequest } from "./sinks";
 import { FRAMEWORK_VERSION } from "../version";
 
@@ -395,6 +396,7 @@ export class ServerAnalytics {
 	private settingsTried = false;
 	/** The settings' `fleet` value (Basin games send identities to the fleet API). */
 	private fleetSettings?: unknown;
+	private fleetSecret?: string;
 	private nextFlushAt = 0;
 	private backoffUntil = 0;
 	private batchRows = BATCH_ROWS;
@@ -848,7 +850,9 @@ export class ServerAnalytics {
 			// Kernel 0.4.0 / plans/21: `backend` = { url, key, analytics? } is one URL and one key for everything; the old
 			// `fleet` / `analytics` while it is missing (and `analytics` for a Basin sink, which `backend` can't describe).
 			this.fleetSettings = settings?.backend ?? settings?.fleet;
-			const value = sinkSettings(settings?.backend, settings?.analytics, decode);
+			// Secrets store: the Secrets Store name for that key (backend.key, else fleet.token), names only.
+			this.fleetSecret = secretNameFor(settings?.secrets, settings?.backend !== undefined ? "backend.key" : "fleet.token");
+			const value = sinkSettings(settings?.backend, settings?.analytics, decode, settings?.secrets);
 			// Compare without decoding twice; the text never reaches a log.
 			const [encodedOk, raw] = pcall(() => (value === undefined ? "" : HttpService.JSONEncode(value)));
 			const text = encodedOk ? raw : tostring(os.clock());
@@ -958,7 +962,7 @@ export class ServerAnalytics {
 
 	/**
 	 * Audit (erasure resurrection): the player's record was erased while they played. Their queued identity rows (the
-	 * pid <-> UserId link the backend just deleted) and their queued events go, so nothing re-links or adds to the pid.
+	 * pid <-> UserId link the backend just deleted) and their queued events and recordings go, so nothing re-links or adds to the pid.
 	 */
 	private forgetErased(userId: number, pid: string) {
 		const identities = this.identityList();
@@ -970,7 +974,12 @@ export class ServerAnalytics {
 		const droppedRows = rows.size() - keptRows.size();
 		rows.clear();
 		for (const row of keptRows) rows.push(row);
-		print(`[analytics] a leaving player's record was erased (Right to Erasure): not recreated; dropped ${droppedIdentities} queued identity and ${droppedRows} queued event rows`);
+		const chunks = this.store.recordings.rows;
+		const keptChunks = chunks.filter((row) => row.pid !== pid);
+		const droppedChunks = chunks.size() - keptChunks.size();
+		chunks.clear();
+		for (const row of keptChunks) chunks.push(row);
+		print(`[analytics] a leaving player's record was erased (Right to Erasure): not recreated; dropped ${droppedIdentities} queued identity, ${droppedRows} queued event and ${droppedChunks} queued recording rows`);
 	}
 
 	/**
@@ -1870,7 +1879,7 @@ export class ServerAnalytics {
 		const waiting = this.store.identities ?? [];
 		const identities = waiting.size() > 0 ? this.takeIdentities() : [];
 		// Basin without a fleet API to send them to: identities are dropped (they never go into Basin).
-		const target = settings.backend === "basin" && identities.size() > 0 ? identityTarget(settings, this.fleetSettings, decode) : undefined;
+		const target = settings.backend === "basin" && identities.size() > 0 ? identityTarget(settings, this.fleetSettings, decode, this.fleetSecret) : undefined;
 		const sendIdentities = settings.backend === "duckdb" || target !== undefined ? identities : [];
 		if (events.size() === 0 && recordings.size() === 0 && sendIdentities.size() === 0) {
 			this.flushing = false;
@@ -1884,8 +1893,8 @@ export class ServerAnalytics {
 		// After a 413 on a mixed body (duckdb): events and identities first, then the recordings alone (audit C2).
 		const requests =
 			this.separateRecordings && settings.backend === "duckdb" && recordings.size() > 0
-				? [...buildRequests(settings, events, [], quote, sendIdentities, target), ...buildRequests(settings, [], recordings, quote)]
-				: buildRequests(settings, events, recordings, quote, sendIdentities, target);
+				? [...buildRequests(settings, events, [], quote, sendIdentities, target, lookupSecret), ...buildRequests(settings, [], recordings, quote, [], undefined, lookupSecret)]
+				: buildRequests(settings, events, recordings, quote, sendIdentities, target, lookupSecret);
 		const settle = (request: SinkRequest, giveBack: boolean) => {
 			if (request.events > 0) {
 				if (giveBack) this.requeueEvents(events);
@@ -1914,8 +1923,9 @@ export class ServerAnalytics {
 				// Identity rows aren't analytics rows: "sent" counts events and recordings.
 				this.store.sent += request.events + request.recordings;
 				this.noteSuccess();
-				this.batchRows = BATCH_ROWS;
-				this.batchIdentities = BATCH_IDENTITIES;
+				// Only the kinds this body carried: a recordings-only body says nothing about the events' size.
+				if (request.events > 0) this.batchRows = BATCH_ROWS;
+				if (request.identities > 0) this.batchIdentities = BATCH_IDENTITIES;
 				if (request.recordings > 0) this.batchRecordings = math.min(BATCH_RECORDINGS, this.batchRecordings * 2);
 				settle(request, false);
 			} else if (outcome === "split" && request.recordings === 1 && others === 0) {

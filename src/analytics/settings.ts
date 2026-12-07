@@ -270,6 +270,10 @@ export function parseSettings(raw: unknown, decode: (text: string) => unknown): 
 		if (isUrl(entry.identity)) identity = entry.identity;
 		else errors.push("identity must be an http(s) URL");
 	}
+	// Secrets store: names of Secrets Store entries preferred over the inline tokens (sinkSettings adds them from the
+	// record's `secrets` map). A bad name is dropped with a line; the inline token still works.
+	const tokenSecret = secretName(entry.tokenSecret, "tokenSecret", errors);
+	const identityTokenSecret = secretName(entry.identityTokenSecret, "identityTokenSecret", errors);
 	let identityToken: string | undefined;
 	if (entry.identityToken !== undefined) {
 		// Never echo the value.
@@ -284,6 +288,7 @@ export function parseSettings(raw: unknown, decode: (text: string) => unknown): 
 				events: entry.events,
 				recordings,
 				token,
+				tokenSecret,
 				flushSeconds,
 				recordShare,
 				recordSeconds,
@@ -292,12 +297,21 @@ export function parseSettings(raw: unknown, decode: (text: string) => unknown): 
 				positions,
 				identity,
 				identityToken,
+				identityTokenSecret,
 				joinLaunchPrefix,
 				joinData,
 				extended,
 			},
 		errors,
 	};
+}
+
+/** A Secrets Store name (letters, digits, _; 1-64; not starting with a digit), or undefined with a line in `errors`. */
+function secretName(value: unknown, field: string, errors: string[]): string | undefined {
+	if (value === undefined) return undefined;
+	if (typeIs(value, "string") && value.size() <= 64 && value.match("^[%a_][%w_]*$")[0] !== undefined) return value;
+	errors.push(`${field} must be a secret name (letters, digits, _; 1-64; not starting with a digit)`);
+	return undefined;
 }
 
 /**
@@ -309,7 +323,30 @@ export function parseSettings(raw: unknown, decode: (text: string) => unknown): 
  * value is used while `backend` is missing, and whenever it names a Basin sink (`backend` can't describe Basin streams).
  * Returns what parseSettings reads (undefined: no settings).
  */
-export function sinkSettings(backend: unknown, analytics: unknown, decode: (text: string) => unknown): unknown {
+export function sinkSettings(backend: unknown, analytics: unknown, decode: (text: string) => unknown, secrets?: unknown): unknown {
+	const names = typeIs(secrets, "table") ? (secrets as Record<string, unknown>) : undefined;
+	const value = rawSinkSettings(backend, analytics, decode);
+	if (names === undefined || value === undefined) return value;
+	// Secrets store: the names for the section the sink came from (each token stays what it was; only where it is
+	// stored changes). `backend` = the DuckDB sink with backend.key; else the `analytics` section's own tokens.
+	let entry: Record<string, unknown> | undefined;
+	if (typeIs(value, "string")) {
+		const [ok, decoded] = pcall(decode, value);
+		entry = ok && typeIs(decoded, "table") ? (decoded as Record<string, unknown>) : undefined;
+	} else if (typeIs(value, "table")) entry = value as Record<string, unknown>;
+	if (entry === undefined) return value;
+	const fromBackend = value !== analytics;
+	const tokenSecret = fromBackend ? names["backend.key"] : names["analytics.token"];
+	const identityTokenSecret = fromBackend ? undefined : names["analytics.identityToken"];
+	if (tokenSecret === undefined && identityTokenSecret === undefined) return value;
+	const copy: Record<string, unknown> = {};
+	for (const [key, inner] of pairs(entry)) copy[key as string] = inner;
+	if (tokenSecret !== undefined) copy.tokenSecret = tokenSecret;
+	if (identityTokenSecret !== undefined) copy.identityTokenSecret = identityTokenSecret;
+	return copy;
+}
+
+function rawSinkSettings(backend: unknown, analytics: unknown, decode: (text: string) => unknown): unknown {
 	if (analytics !== undefined) {
 		let value: unknown = analytics;
 		if (typeIs(value, "string")) {
@@ -351,13 +388,15 @@ export function sinkSettings(backend: unknown, analytics: unknown, decode: (text
 export interface IdentityTarget {
 	url: string;
 	token?: string;
+	/** Secrets store: the Secrets Store entry preferred over `token`. */
+	tokenSecret?: string;
 }
 
 /**
  * The identity target for these settings: duckdb none (identities ride in the batch body); basin the `identity` URL,
  * else the fleet API's /v1/identity from the settings' `fleet` value (a table or JSON `{ url, token }`), else none.
  */
-export function identityTarget(settings: ResolvedSettings, fleetRaw: unknown, decode: (text: string) => unknown): IdentityTarget | undefined {
+export function identityTarget(settings: ResolvedSettings, fleetRaw: unknown, decode: (text: string) => unknown, fleetSecret?: string): IdentityTarget | undefined {
 	if (settings.backend === "duckdb") return undefined;
 	let fleet: Record<string, unknown> | undefined;
 	if (typeIs(fleetRaw, "string")) {
@@ -366,10 +405,13 @@ export function identityTarget(settings: ResolvedSettings, fleetRaw: unknown, de
 	} else if (typeIs(fleetRaw, "table")) fleet = fleetRaw as Record<string, unknown>;
 	const secret = fleet !== undefined ? (fleet.key !== undefined ? fleet.key : fleet.token) : undefined;
 	const fleetToken = typeIs(secret, "string") && secret.size() > 0 ? secret : undefined;
-	if (settings.identity !== undefined) return { url: settings.identity, token: settings.identityToken ?? fleetToken };
+	// The identity token (inline or a secret) when either is set, else the fleet / backend key (inline or a secret).
+	const own = settings.identityToken !== undefined || settings.identityTokenSecret !== undefined;
+	const credential = own ? { token: settings.identityToken, tokenSecret: settings.identityTokenSecret } : { token: fleetToken, tokenSecret: fleetSecret };
+	if (settings.identity !== undefined) return { url: settings.identity, ...credential };
 	if (fleet === undefined || !isUrl(fleet.url)) return undefined;
 	const base = (fleet.url as string).gsub("/+$", "")[0];
-	return { url: `${base}/v1/identity`, token: settings.identityToken ?? fleetToken };
+	return { url: `${base}/v1/identity`, ...credential };
 }
 
 /** Whether recordings can be sent at all: duckdb always (one body), basin only with a recordings stream URL. */

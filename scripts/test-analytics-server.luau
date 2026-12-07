@@ -161,6 +161,10 @@ local HttpService = {
 		table.insert(requests, request)
 		return respond(request)
 	end,
+	-- Secrets store: no entries here (a live server without secrets): GetSecret throws like Roblox's.
+	GetSecret = function(_, _name)
+		error("Can't find secret with given key", 0)
+	end,
 }
 
 local records = {}
@@ -373,7 +377,7 @@ function TS.import(_, parent, ...)
 	end
 	if parent == outFolder then
 		-- The real launch-token code (pure) for the join row's verdict.
-		if internals[path] == nil and (path == "notifications/token" or path == "util/sha256" or path == "version") then
+		if internals[path] == nil and (path == "notifications/token" or path == "util/sha256" or path == "util/secrets" or path == "version") then
 			local folder = if path:find("/") then { Name = path:match("^[^/]+"), Parent = outFolder } else outFolder
 			local script = { Name = path:match("[^/]+$"), Parent = folder }
 			G[script] = TS
@@ -1081,6 +1085,12 @@ do
 	end
 	task.wait(0.05)
 	check("settings: a new copy applies live (and the fleet value comes with it)", coreNew.settings.events == "https://t.example.com/ingest" and coreNew.fleetSettings ~= nil and coreNew.fleetSettings.url == "https://fleet.example.com")
+	-- Secrets store: the record's `secrets` map reaches the sink (the name, never a value) and the fleet secret.
+	for _, listener in table.clone(settingsMock.listeners) do
+		listener({ seq = 3, at = "2026-10-06T12:02:00.000Z", backend = { url = "https://b.example.com" }, secrets = { ["backend.key"] = "typetorch_backend_key" } })
+	end
+	task.wait(0.05)
+	check("settings: secrets map: the backend sink names the secret, no inline key needed", coreNew.settings ~= nil and coreNew.settings.events == "https://b.example.com/v1/ingest" and coreNew.settings.tokenSecret == "typetorch_backend_key" and coreNew.settings.token == nil and coreNew.fleetSecret == "typetorch_backend_key")
 	troveNew:clean()
 	check("settings: the engine's listener goes with its trove", #settingsMock.listeners == 0)
 end
@@ -1191,6 +1201,8 @@ do
 		end
 		return count
 	end
+	table.insert(store().recordings.rows, { pid = offPid })
+	table.insert(store().recordings.rows, { pid = onPid })
 	check("erasure: before, an identity and events for the player are queued", countFor(store().identities, "uid", 302) >= 1 and countFor(store().events.rows, "pid", offPid) >= 1)
 	records["p/302"] = nil
 	table.remove(PlayersService.list, table.find(PlayersService.list, off))
@@ -1199,6 +1211,8 @@ do
 	check("erasure: the leave does not recreate the record", records["p/302"] == nil)
 	check("erasure: their identity rows are dropped", countFor(store().identities, "uid", 302) == 0)
 	check("erasure: their queued events (the leave row too) are dropped", countFor(store().events.rows, "pid", offPid) == 0)
+	check("erasure: their queued recordings are dropped, others stay", countFor(store().recordings.rows, "pid", offPid) == 0 and countFor(store().recordings.rows, "pid", onPid) == 1)
+	table.clear(store().recordings.rows)
 	check("erasure: other players' rows stay", countFor(store().events.rows, "pid", onPid) >= 1)
 	-- Erased and created again by a later join elsewhere (another pid): this session's leave leaves it alone.
 	local again = makePlayer(306, "ExtAgain")

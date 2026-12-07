@@ -43,7 +43,10 @@ export interface AuditBody {
 
 export interface AuditTarget {
 	url: string;
-	key: string;
+	/** The inline key; missing when only `secret` carries it. */
+	key?: string;
+	/** The Roblox Secrets Store entry that holds the key (preferred, see util/secrets.ts). */
+	secret?: string;
 }
 
 /**
@@ -67,11 +70,13 @@ function isHttpUrl(value: unknown): value is string {
  * Where records go: the settings' `backend` = { url, key } (kernel 0.4.0+), else the old `fleet` = { url, token } (a
  * table or its JSON), else none (Studio, no backend: the DataStore fallback only). `<url>` loses trailing slashes.
  */
-export function auditTarget(backend: unknown, fleet: unknown, decode: (text: string) => unknown): AuditTarget | undefined {
+export function auditTarget(backend: unknown, fleet: unknown, decode: (text: string) => unknown, secretName?: (path: string) => string | undefined): AuditTarget | undefined {
 	if (typeIs(backend, "table")) {
 		const entry = backend as Record<string, unknown>;
-		if (isHttpUrl(entry.url) && typeIs(entry.key, "string") && entry.key !== "") {
-			return { url: `${entry.url.gsub("/+$", "")[0]}${AUDIT_PATH}`, key: entry.key };
+		const key = typeIs(entry.key, "string") && entry.key !== "" ? entry.key : undefined;
+		const secret = secretName?.("backend.key");
+		if (isHttpUrl(entry.url) && (key !== undefined || secret !== undefined)) {
+			return { url: `${entry.url.gsub("/+$", "")[0]}${AUDIT_PATH}`, key, secret };
 		}
 	}
 	let old: Record<string, unknown> | undefined;
@@ -80,9 +85,11 @@ export function auditTarget(backend: unknown, fleet: unknown, decode: (text: str
 		if (ok && typeIs(decoded, "table")) old = decoded as Record<string, unknown>;
 	} else if (typeIs(fleet, "table")) old = fleet as Record<string, unknown>;
 	if (old === undefined || !isHttpUrl(old.url)) return undefined;
-	const secret = old.key !== undefined ? old.key : old.token;
-	if (!typeIs(secret, "string") || secret === "") return undefined;
-	return { url: `${old.url.gsub("/+$", "")[0]}${AUDIT_PATH}`, key: secret };
+	const inline = old.key !== undefined ? old.key : old.token;
+	const key = typeIs(inline, "string") && inline !== "" ? inline : undefined;
+	const secret = secretName?.("fleet.token");
+	if (key === undefined && secret === undefined) return undefined;
+	return { url: `${old.url.gsub("/+$", "")[0]}${AUDIT_PATH}`, key, secret };
 }
 
 /** `text` without NUL characters (the backend refuses them), cut to `max` bytes at a UTF-8 character boundary. */
