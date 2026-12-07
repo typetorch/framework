@@ -656,10 +656,14 @@ const variant = analytics.experiment("onboarding", ["short", "long"]); // same a
   UserId (the DataStore record below, and the identity rows the dev's server keeps), so every row, recording and
   feedback text can be traced to a Roblox account. The join row has the player's country, locale, account age,
   membership, policy flags, friends in the server and join data; the device row their device and screen. The extended
-  recording's UI stream (below) stores the game's on-screen UI as drawn: usernames and display names (the player's and
-  other players') wherever the game's UI shows them, and the text typed into TextBoxes (owner decision, plans/36: no
-  privacy filters). From 0.7.6 it also sends the UI instances' names (game-authored; a name holding a player's name,
-  display name or UserId is left out, long digit runs become `#`). Feedback rows keep the text the player wrote. Not collected: Roblox chat messages (CoreGui, not
+  recording's UI stream (below) stores the game's on-screen UI as drawn, with privacy filters since framework 0.7.6:
+  TextBoxes record an empty text (never what the player typed) unless the game sets the attribute `TTRecordText = true`
+  on the box or an ancestor; `TTPrivate = true` on an element or ancestor (a Folder or the ScreenGui too) blanks every
+  text inside, labels included, and wins over `TTRecordText`; in every recorded text, the Name and DisplayName of each
+  player in the server (3+ characters, exact match) become `@player`. Other text the game draws (chat it renders
+  itself, bios, codes shown in labels) is recorded as shown: mark such UI `TTPrivate`. It also sends the UI instances' names (left out inside
+  `TTPrivate`, or when one holds a player's name, display name or UserId; long digit runs become `#`). Feedback rows keep the text the
+  player wrote. Not collected: Roblox chat messages (CoreGui, not
   visible to the recorder); the first-session recording logs no keys while a TextBox or the chat has focus, and
   `tech` error texts have player names replaced by `<player>`.
 - **Identities** (option `identity`, default on): once the pid is known, one row `{ pid, uid, t }` (the UserId, nothing

@@ -202,7 +202,11 @@ UI classes: 0 ScreenGui (its `order` field = DisplayOrder; rect = the screen), 1
 TextBox, 5 ImageLabel, 6 ImageButton, 7 ScrollingFrame, 8 ViewportFrame (drawn as an empty box), 9 CanvasGroup, 10
 VideoFrame (empty box). Other GuiObjects as 1. Recorded: every enabled ScreenGui in PlayerGui except the framework's own
 (`TypeTorch*`) and Roblox's `Freecam`, `BubbleChat`, `Chat`, `ProximityPrompts`, `RbxCameraUI`; GuiObjects inside
-Folders count as children of the nearest GuiObject above. At most 4000 nodes; ids are reused after a UiGone.
+Folders count as children of the nearest GuiObject above. At most 4000 nodes; ids are reused after a UiGone. Privacy
+(framework 0.7.6): a TextBox's `text` is `""` unless `TTRecordText = true` is set on it or an ancestor; `TTPrivate = true`
+on an element or an ancestor (Folders and the ScreenGui count) makes every `text` inside `""`; in all other texts, each
+current player's Name and DisplayName (3+ characters, exact) is replaced by `@player`. The format is unchanged (a
+masked text is an ordinary empty string).
 
 UI fields (mask bits). A UiNode sends the fields of its class: a ScreenGui `rect` and `order`; every GuiObject
 `rect`, `order`, `background`; text classes `text` and `textStyle`; image classes `image` and `imageStyle`. The rest
@@ -366,8 +370,11 @@ DataStore `TypeTorchAnalytics`, key `p/<UserId>` -> `{ "pid": "<32 hex>", "first
 first) and one at leave (`last`, and the session's seconds added to `play` in the same UpdateAsync). `play` (framework
 0.7.2) is the total playtime: a new record starts at 0; a record from an older framework has none and gets none
 (unknown, never guessed). A Right to Erasure request deletes the key, which removes this pid <-> UserId link; rows left
-behind are unlinked, not anonymous (an extended recording still shows any names that were on screen). The analytics
-server also keeps pid -> UserId from identity rows (above), which its erasure webhook uses and deletes.
+behind are unlinked, not anonymous. The analytics server also keeps pid -> UserId from identity rows (above), which its
+erasure webhook uses and deletes. Framework 0.7.6: the leave's UpdateAsync only updates a record that still holds the
+session's pid; a missing record (erased while the player was here) or another pid is not written again, and that
+player's queued identity and event rows are dropped, so the link is never recreated. Rows already in flight and
+servers the player isn't on are not told (no erasure signal reaches game servers).
 
 ## Suggested Basin stream schemas
 

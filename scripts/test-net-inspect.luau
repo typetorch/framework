@@ -261,6 +261,24 @@ for _ = 1, 30 do
 end
 local limited = serverTap:since(9, 100)[1]
 check("rate limited", limited[#limited].status == "limited" and limited[#limited].reason == "rate limit", limited[#limited] and limited[#limited].status)
+-- Audit S3 (framework 0.7.6): made-up paths share one stats entry and one rate bucket; no entry per path.
+local function statKeys()
+	local keys = {}
+	for path in server.stats do
+		table.insert(keys, path)
+	end
+	return keys
+end
+local keysBefore = #statKeys()
+for index = 1, 50 do
+	server.dispatch(player, `e:made.up{index}`, 1)
+	server.dispatch(player, `r:made.call{index}`, index, 1)
+end
+local undeclared = server.stats[runtime.UNDECLARED_PATH]
+check("undeclared paths: one stats entry for all of them", #statKeys() == keysBefore and undeclared ~= nil and server.stats["made.up7"] == nil, #statKeys() - keysBefore)
+check("undeclared paths: counted as rejected (or limited) in that entry", undeclared ~= nil and undeclared.rejected >= 100, undeclared and undeclared.rejected)
+local buckets = server.limiter.buckets[player] or {}
+check("undeclared paths: one rate bucket per player, not one per path", buckets[runtime.UNDECLARED_PATH] ~= nil and buckets["made.up7"] == nil and buckets["made.call7"] == nil)
 server.tap = nil
 local before = #serverTap:since(0, 1000)[1]
 server:send(player, "coins.changed", { 12 })

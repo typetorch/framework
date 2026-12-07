@@ -124,6 +124,19 @@ end
 function HttpService:JSONDecode(text)
 	return serde.decode("json", text)
 end
+-- Secrets store: GetSecret finds the names in secretStore (a table stands in for the Secret), else throws like Roblox.
+local secretStore = {}
+local function fakeSecret(name, prefix)
+	return { name = name, prefix = prefix or "", AddPrefix = function(self, more)
+		return fakeSecret(self.name, more .. self.prefix)
+	end }
+end
+function HttpService:GetSecret(name)
+	if secretStore[name] then
+		return fakeSecret(name)
+	end
+	error("Can't find secret with given key", 0)
+end
 function HttpService:RequestAsync(request)
 	table.insert(requests, request)
 	local path = request.Url:match("^https?://[^/]+(.*)$")
@@ -584,8 +597,24 @@ end
 check("close: played for dave and eve, opened retried", #played == 3 and #store.queue.opened == 0 and retried["def4567uvw"] == 1 and (retried["ghi8901rst"] or 0) >= 1, #played)
 check("close: the queue went", #store.queue.items == 0)
 
--- No backend: nothing is posted, rows still written ----------------------------------------------------------------------------------
+-- Secrets store: the record names a Secrets Store entry for backend.key and carries no inline key ---------------------
 trove2:clean()
+secretStore.typetorch_backend_key = true
+settingsMock.current = { backend = { url = "https://b.example.com/", analytics = { flushSeconds = 5 }, notify = { keys = { current = KEY } } }, secrets = { ["backend.key"] = "typetorch_backend_key" } }
+do
+	local before = #requests
+	local troveS = Trove.new()
+	local serverS = NotifyServer.new(nil, troveS)
+	serverS:want(78, "daily")
+	task.wait(1.2)
+	local secretRequest = requests[#requests]
+	check("secret: a request was sent with no inline key", #requests > before and secretRequest ~= nil)
+	check("secret: its Authorization is the Secret, Bearer prefixed", secretRequest and type(secretRequest.Headers.Authorization) == "table" and secretRequest.Headers.Authorization.name == "typetorch_backend_key" and secretRequest.Headers.Authorization.prefix == "Bearer ")
+	troveS:clean()
+end
+secretStore.typetorch_backend_key = nil
+
+-- No backend: nothing is posted, rows still written ----------------------------------------------------------------------------------
 settingsMock.current = nil
 for key in persistStore do
 	persistStore[key] = nil

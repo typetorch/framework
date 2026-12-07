@@ -105,6 +105,7 @@ local CLASSES = {
 	Frame = { "GuiObject", "GuiBase2d" },
 	TextLabel = { "GuiObject", "GuiBase2d" },
 	TextButton = { "GuiButton", "GuiObject", "GuiBase2d" },
+	TextBox = { "GuiObject", "GuiBase2d" },
 	ImageLabel = { "GuiObject", "GuiBase2d" },
 	UICorner = { "UIComponent" },
 	UIStroke = { "UIComponent" },
@@ -425,6 +426,25 @@ new("UIScale", "UIScale", zoomed, { Scale = 1.5 })
 local zoomProps = table.clone(textProps)
 zoomProps.Text, zoomProps.TextSize = "Zoom", 10
 gui("TextLabel", "Zoom", zoomed, zoomProps)
+-- Audit S1 (0.7.6): privacy. A TextBox records "" unless TTRecordText is on it or an ancestor; TTPrivate (on any ancestor,
+-- a Folder too) blanks every text; players' Name / DisplayName (3+ chars) become "@player" ("Me" is too short).
+local function textNode(class, name, parent, text)
+	local props = table.clone(textProps)
+	props.Text = text
+	return gui(class, name, parent, props)
+end
+textNode("TextBox", "Typed", zoomed, "my pin is 1234")
+textNode("TextLabel", "Names", zoomed, "OtherShown beat Me and Other")
+local privateFolder = new("Folder", "PrivateFolder", zoomed)
+privateFolder:SetAttribute("TTPrivate", true)
+textNode("TextLabel", "PrivLabel", privateFolder, "secret words")
+local allowFrame = gui("Frame", "AllowFrame", zoomed)
+allowFrame:SetAttribute("TTRecordText", true)
+textNode("TextBox", "AllowedBox", allowFrame, "hello Other")
+local bothFrame = gui("Frame", "BothFrame", allowFrame)
+bothFrame:SetAttribute("TTPrivate", true)
+textNode("TextBox", "BothBox", bothFrame, "still hidden")
+local taggedLater = textNode("TextLabel", "TaggedLater", zoomed, "visible then private")
 local shop = new("ScreenGui", "Shop", playerGui, { Enabled = false, DisplayOrder = 5, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, AbsolutePosition = Vector2.new(0, 0), AbsoluteSize = Vector2.new(1920, 1080) })
 gui("Frame", "ShopPanel", shop)
 local dev = new("ScreenGui", "TypeTorchDev", playerGui, { Enabled = true, DisplayOrder = 99, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, AbsolutePosition = Vector2.new(0, 0), AbsoluteSize = Vector2.new(1920, 1080) })
@@ -449,6 +469,8 @@ local services = {
 		GetPlayers = function()
 			return { localPlayer, otherPlayer }
 		end,
+		PlayerAdded = Signal(),
+		PlayerRemoving = Signal(),
 		GetPlayerFromCharacter = function()
 			return nil
 		end,
@@ -635,7 +657,13 @@ myAnimator:Stop(mySwing)
 panel:Set("Visible", false)
 untrackZombie()
 input()
-frames(1)
+frames(0.5)
+-- Audit S1: a label tagged TTPrivate while hidden comes back blank (its own attribute is read again when re-sent).
+taggedLater:Set("Visible", false)
+frames(0.3)
+taggedLater:SetAttribute("TTPrivate", true)
+taggedLater:Set("Visible", true)
+frames(0.2)
 frames(9) -- past 10 s: a chunk
 check("a chunk after ~10 s", #chunks >= 1, #chunks)
 
@@ -790,6 +818,50 @@ check("CanvasGroup: GroupTransparency and GroupColor3", fadeNode and fadeNode.gr
 check("CanvasGroup: a GroupTransparency change is seen on the next pass", #find(21, function(r)
 	return fadeNode ~= nil and r.id == fadeNode.id and r.group ~= nil and r.group[1] == 64
 end) == 1)
+-- Audit S1: what the text nodes recorded.
+local function classTexts(class)
+	local list = {}
+	for _, node in find(20, function(r)
+		return r.class == class
+	end) do
+		table.insert(list, node.text)
+	end
+	return list
+end
+local boxTexts = classTexts(4)
+check("privacy: three TextBoxes sent", #boxTexts == 3, #boxTexts)
+check("privacy: a TextBox records '' by default", table.find(boxTexts, "") ~= nil and table.find(boxTexts, "my pin is 1234") == nil)
+check("privacy: TTRecordText on an ancestor records the box, names replaced", table.find(boxTexts, "hello @player") ~= nil)
+check("privacy: TTPrivate wins over TTRecordText", table.find(boxTexts, "still hidden") == nil)
+check("privacy: names in labels become @player (longest first; 'Me' too short)", nodeNamed("@player beat Me and @player") ~= nil)
+check("privacy: a TTPrivate Folder blanks a label inside", nodeNamed("secret words") == nil and nodeNamed("OtherShown beat Me and Other") == nil)
+local everyText = {}
+for _, node in find(20) do
+	if node.text then
+		table.insert(everyText, node.text)
+	end
+end
+for _, node in find(21) do
+	if node.text then
+		table.insert(everyText, node.text)
+	end
+end
+local leaked = nil
+for _, text in everyText do
+	if string.find(text, "Other", 1, true) or string.find(text, "1234", 1, true) or string.find(text, "secret", 1, true) then
+		leaked = text
+	end
+end
+check("privacy: names inside TTPrivate are left out", #find(20, function(r)
+	return r.name == "AllowedBox"
+end) == 1 and #find(20, function(r)
+	return r.name == "PrivLabel" or r.name == "BothBox"
+end) == 0)
+check("privacy: no player name, typed text or private text anywhere in the stream", leaked == nil, leaked)
+local taggedFirst = nodeNamed("visible then private")
+check("privacy: tagged TTPrivate while hidden: re-sent with an empty text", taggedFirst ~= nil and #find(20, function(r)
+	return r.id == taggedFirst.id and r.text == ""
+end) >= 1)
 local gone = {}
 for _, record in find(22) do
 	gone[record.id] = true
@@ -869,7 +941,7 @@ check("every Keyframe starts a chunk flagged as one", keyframesFirst and keyfram
 local stats = recorder:takeStats()
 check("stats: bytes per second", stats.xb > 0, stats.xb)
 check("stats: ms numbers", stats.xms >= 0 and stats.xmax >= 0)
-check("stats: visible UI nodes (HUD, Back, Scaled + 3, HiddenHud + Ghost, Highlight, Fade, Zoomed + Zoom)", stats.xui == 12, stats.xui)
+check("stats: visible UI nodes (HUD, Back, Scaled + 3, HiddenHud + Ghost, Highlight, Fade, Zoomed + Zoom + 8 privacy nodes)", stats.xui == 20, stats.xui)
 recorder:swapOut()
 check("swap sends the chunk", chunks[#chunks].why == "swap")
 recorder:finish("window")
