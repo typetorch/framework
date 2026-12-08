@@ -1021,7 +1021,7 @@ export interface ServerKernel {
 	readonly branchChannel?: Channel;
 	readonly serverType: ServerType;
 
-	/** A table that survives generation swaps (plain data or kernel-owned handles only). */
+	/** A table that survives generation swaps (plain data, or handles owned outside the payload: see `TypeTorch.persistUnchecked`). */
 	persist<T extends object>(key: string, init: () => T): T;
 
 	isDev(player: Player): boolean;
