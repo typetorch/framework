@@ -73,6 +73,8 @@ export interface ModuleContext extends ModuleHelpers {
 	readonly kernel: ServerKernel | ClientKernel;
 	/** A table that survives generation swaps. Plain data only (a compile error otherwise): see `TypeTorch.persist`. */
 	persist<T extends object>(key: string, init: () => T & PlainData<T>): T;
+	/** `persist` without the plain-data check, for handles that must outlive a swap on purpose: see `TypeTorch.persistUnchecked`. */
+	persistUnchecked<T extends object>(key: string, init: () => T): T;
 	/**
 	 * Per-player state that survives swaps, keyed by UserId: `get(player)` (the first call stores `init(player)`),
 	 * `set`, `has`, `delete`. A player's entry is removed when they really leave, never on a swap. Plain data only, like

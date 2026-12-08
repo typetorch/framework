@@ -355,7 +355,12 @@ TypeTorch.runDetached(() => store.StartSessionAsync(`Player_${userId}`)).then((p
   generation created: they keep the old generation's code alive or are destroyed by its trove. Version the key when
   the shape changes. Keys starting with `__` are reserved. Functions, class instances, Promises, threads and
   connections anywhere in the type are a compile error naming the field (also in `playerState`); Instances aren't
-  checked. To keep one anyway, or in a generic wrapper: `persist<object>(key, init) as T`.
+  checked. **`persistUnchecked(key, init)`** (0.7.7) skips the check, for the few values that must outlive a swap on
+  purpose: handles owned outside the payload (a place library's sessions) or a handler slot each generation
+  overwrites. A generic wrapper (a React context's `persist`, a hook) keeps the check for its callers by carrying it
+  in its own signature, `<T extends object>(key: string, init: () => T & PlainData<T>) => T`, and forwarding with
+  `(key, init) => ctx.persistUnchecked(key, init)`; casting it away (`persist<object>(key, init) as T`) turns the
+  check off for every caller.
 - **`onSwapOut`** runs synchronously before every module's `onStop`, so modules can still save into `persist`. It
   doesn't run on server shutdown (kernel 0.3.2 runs `onStop` then; on older kernels use `game.BindToClose`).
 - **Kernel versions:** `TypeTorch.features` says what the running kernel supports. Kernel 0.2.2 adds the start
@@ -526,7 +531,8 @@ pieces that keep it safe across swaps:
 
 - **The library lives in the place**, outside the payload, and a small place Script requires it first. Its open
   sessions, autosave loop and shutdown hook then survive every swap (a swap stops the generation's scripts).
-- **Session handles live in `persist`**, keyed by `UserId`. `onPlayerAdded` replays everyone after a swap, so it
+- **Session handles live in `persistUnchecked`**, keyed by `UserId`: they're the library's objects, owned outside the
+  payload, so they may cross a swap. `onPlayerAdded` replays everyone after a swap, so it
   re-attaches to the open session instead of loading again.
 - **Release only on `Players.PlayerRemoving`**, never in `onStop` or `onSwapOut`.
 - **Library calls can't be cut off by a swap:** run them as DataHost jobs (any kernel) or with

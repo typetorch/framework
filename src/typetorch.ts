@@ -132,9 +132,17 @@ export interface TypeTorchApi {
 	 * to the old generation's code (it never gets garbage collected, and its methods are old code) or are destroyed by
 	 * its trove. Version the key (`"shop.v2"`) when the shape changes. Keys starting with `__` are reserved.
 	 * The compiler rejects functions, class instances, Promises, threads and connections, naming the field. To keep one
-	 * anyway, or in a generic wrapper: `persist<object>(key, init) as T`.
+	 * on purpose, use `persistUnchecked`. A generic wrapper keeps the check for its callers by carrying it in its own
+	 * signature and forwarding: `<T extends object>(key: string, init: () => T & PlainData<T>) => T` typed field,
+	 * `(key, init) => ctx.persistUnchecked(key, init)` value (passing a generic `init` on to `persist` can't type-check).
 	 */
 	persist<T extends object>(key: string, init: () => T & PlainData<T>): T;
+	/**
+	 * `persist` without the plain-data check, for the few values that must outlive a swap on purpose: handles owned
+	 * outside the payload (a place library's ProfileStore sessions), or a handler slot each generation overwrites and
+	 * clears in `onStop`. Whatever it holds keeps that generation's code alive until it's replaced, so prefer `persist`.
+	 */
+	persistUnchecked<T extends object>(key: string, init: () => T): T;
 	/**
 	 * Per-player state that survives swaps, keyed by UserId (same as `ctx.playerState`): `get(player)` stores
 	 * `init(player)` the first time, then `set`, `has`, `delete`. A player's entry is removed when they really leave,
@@ -499,6 +507,10 @@ class TypeTorchRuntime implements TypeTorchApi {
 		}
 		persistKeys.set(key, value);
 		return value;
+	}
+
+	persistUnchecked<T extends object>(key: string, init: () => T): T {
+		return this.persist(key, init);
 	}
 
 	playerState<T>(key: string, init: (player: Player) => T): PlayerState<T> {

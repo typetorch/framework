@@ -137,8 +137,8 @@ function reportToKernel(kernel: ServerKernel | ClientKernel, kind: string, modul
 	return ok && taken === true;
 }
 
-/** `TypeTorch.persist` for the framework's own generic calls, where the plain-data check has no concrete type yet. */
-const persistUnchecked = <T extends object>(key: string, init: () => T): T => TypeTorch.persist<object>(key, init) as T;
+/** The framework's own generic calls, where the plain-data check has no concrete type yet. */
+const persistUnchecked = <T extends object>(key: string, init: () => T): T => TypeTorch.persistUnchecked(key, init);
 
 function start(realm: "server" | "client", kernel: ServerKernel | ClientKernel, options: StartOptions): StopGeneration {
 	const startedAt = os.clock();
@@ -159,6 +159,9 @@ function start(realm: "server" | "client", kernel: ServerKernel | ClientKernel, 
 		build: options.build ?? {},
 		kernel,
 		persist<T extends object>(key: string, init: () => T): T {
+			return persistUnchecked(key, init);
+		},
+		persistUnchecked<T extends object>(key: string, init: () => T): T {
 			return persistUnchecked(key, init);
 		},
 		playerState<T>(key: string, init: (player: Player) => T) {
