@@ -26,7 +26,7 @@ function teller(player: Player, trove: Trove): (text: string) => void {
 			gui = undefined;
 			return;
 		}
-		const playerGui = player.FindFirstChildOfClass("PlayerGui");
+		const playerGui = player.FindFirstChildOfClass("PlayerGui") ?? player.WaitForChild("PlayerGui", 5);
 		if (!playerGui) return;
 		if (!gui || gui.Parent === undefined) {
 			gui = new Instance("ScreenGui");
@@ -70,6 +70,20 @@ function teller(player: Player, trove: Trove): (text: string) => void {
  */
 export function startJoinLinks(kernel: ServerKernel, trove: Trove) {
 	const store = kernel.persist<JoinLinkStore>("typetorch/join-links", () => ({ handled: {} }));
+	// Forget players who left (also while no generation ran): a dev who comes back with a new link is moved again.
+	for (const [key] of pairs(store.handled)) {
+		const userId = tonumber(key);
+		if (userId === undefined || Players.GetPlayerByUserId(userId) === undefined) delete store.handled[key];
+	}
+	trove.connect(Players.PlayerRemoving, (player) => {
+		delete store.handled[tostring(player.UserId)];
+	});
+	// The latest TeleportInitFailed per player, watched from before the first send (TeleportAsync yields).
+	const failures = new Map<Player, string>();
+	trove.connect(TeleportService.TeleportInitFailed, (who, result, message) => {
+		failures.set(who, `${result.Name}${message !== "" ? `: ${message}` : ""}`);
+	});
+	trove.connect(Players.PlayerRemoving, (player) => failures.delete(player));
 	observePlayers(trove, (player, playerTrove) => {
 		const key = tostring(player.UserId);
 		if (store.handled[key]) return;
@@ -78,21 +92,23 @@ export function startJoinLinks(kernel: ServerKernel, trove: Trove) {
 		const link = parseJoinLink((data as { LaunchData?: unknown }).LaunchData, (text) => HttpService.JSONDecode(text));
 		if (link === undefined) return;
 		store.handled[key] = true;
+		let stopped = false;
+		playerTrove.add(() => {
+			stopped = true;
+		});
 		const tell = teller(player, playerTrove);
 		const outcome = runJoinLink(link, {
 			isDev: () => kernel.isDev(player),
 			here: () => ({ serverType: kernel.serverType, branch: kernel.branch, assetId: kernel.artifact.assetId }),
 			studio: RunService.IsStudio(),
-			newServer: (target) => (target.asset !== undefined ? kernel.newServer(player, target.branch, target.asset) : kernel.newServer(player, target.branch)),
+			newServer: (target) => {
+				failures.delete(player);
+				return target.asset !== undefined ? kernel.newServer(player, target.branch, target.asset) : kernel.newServer(player, target.branch);
+			},
 			watchFailure: () => {
-				let failure: string | undefined;
-				const connection = TeleportService.TeleportInitFailed.Connect((who, result, message) => {
-					if (who === player) failure = `${result.Name}${message !== "" ? `: ${message}` : ""}`;
-				});
 				const started = os.clock();
-				while (failure === undefined && player.Parent === Players && os.clock() - started < JOIN_LINK_WATCH) task.wait(0.25);
-				connection.Disconnect();
-				return failure;
+				while (!failures.has(player) && !stopped && player.Parent === Players && os.clock() - started < JOIN_LINK_WATCH) task.wait(0.25);
+				return failures.get(player);
 			},
 			wait: (seconds) => task.wait(seconds),
 			tell,

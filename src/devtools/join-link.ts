@@ -67,7 +67,7 @@ export function alreadyThere(link: JoinLink, here: JoinLinkHere): boolean {
 /** The kernel's refusals (not a dev, no such branch or build, bad input, Studio): trying again won't help. */
 export function finalError(text: string): boolean {
 	const lower = text.lower();
-	for (const word of ["not a dev", "no artifact", "not a known", "bad ", "studio", "too old"]) {
+	for (const word of ["not a dev", "no artifact", "not a known", "bad ", "studio"]) {
 		if (lower.find(word, 1, true)[0] !== undefined) return true;
 	}
 	return false;
