@@ -20,7 +20,7 @@ const COPY_NAME = "TypeTorchDevtools";
 const COPY_GENERATION = "Generation";
 const COPY_INSTANCES = "Instances";
 /** Devtools modules only servers require: left out of a dev's copy. scripts/check-devtools-split.mjs checks the list. */
-const SERVER_ONLY = ["access", "admin-server", "artifact-notes", "audit-record", "claude", "explorer-server", "migrate-record", "network-server", "remote-debug", "server", "sha256", "toolbox-sanitize", "toolbox-server"];
+const SERVER_ONLY = ["access", "admin-server", "artifact-notes", "audit-record", "claude", "explorer-server", "join-link", "join-link-server", "migrate-record", "network-server", "remote-debug", "server", "sha256", "toolbox-sanitize", "toolbox-server"];
 /** Seconds a dev's client waits for its copy to finish replicating. */
 const REPLICATION_TIMEOUT = 60;
 
