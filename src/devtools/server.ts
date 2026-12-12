@@ -13,6 +13,7 @@ import { registerExplorerOps } from "./explorer-server";
 import { registerNetworkOps } from "./network-server";
 import { registerAdminOps } from "./admin-server";
 import { registerRemoteDebug } from "./remote-debug";
+import { startJoinLinks } from "./join-link-server";
 import {
 	DEV_REQUEST,
 	DEV_RESPONSE,
@@ -440,6 +441,10 @@ export function startDevtoolsServer(kernel: ServerKernel, dispatcher: ServerDisp
 	// Framework 0.5.0 (plans/25): remote debug's read-only ops for this generation (kernel 0.5.0+; owners only, checked
 	// by the kernel and again in remote-debug.ts): modules, state, assets, network stats, a read-only Dex.
 	registerRemoteDebug(kernel, { netStats: () => dispatcher.stats });
+
+	// Framework 0.7.8: join links (join-link.ts): a dev's launch data that names a branch moves them to a new reserved
+	// server on it, like op "newServer" above.
+	startJoinLinks(kernel, trove);
 
 	const reply = (player: Player, id: unknown, ok: boolean, result: unknown) => kernel.send(player, DEV_RESPONSE, id, ok, result);
 

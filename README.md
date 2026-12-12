@@ -189,6 +189,18 @@ return the generation's stop function, which the kernel calls on a swap.
   build picker (Server > Branch) and a Claude prompt. The sidebar, top to bottom: Artifact, Server, Network, Modules,
   Manage, Logs, Dex, Claude. The window can be dragged by its header and resized from its corner (double-tap the
   header to reset).
+- **Join links (framework 0.7.8; `src/devtools/join-link.ts`):** a dev who joins with launch data
+  `{"tt":{"v":1,"branch":"dev"}}` (optionally `"asset":<id>`, a known deployment) goes straight to a NEW reserved
+  server on that branch, like Server > Branches > **Join**, with no menu and no confirm. `typetorch join-url --branch
+  dev` prints the `roblox://experiences/start?placeId=...&launchData=...` link (Win+R opens it). The launch data only
+  selects the branch: the server checks the player is a dev (`kernel.isDev`, the dev menu's check; the kernel's
+  `newServer` checks again), and anyone else's link is ignored without a message or a teleport. Once per player per
+  server (a swap doesn't send them again); nothing when already on a reserved or private server of that branch (and
+  build), or in Studio. A failed reserve or teleport (`TeleportInitFailed`) is tried 3 times (2 s, 5 s apart); the
+  kernel's refusals (no build on the branch, not a dev) aren't. A one-line label tells the player what happens. The
+  `tt` key leaves the rest of a JSON object to the game. The move is made by the server the player lands on, so it
+  needs this framework in the build that server runs (for a deep link: the public servers' prod build), with devtools
+  on.
 - **Command palette (framework 0.5.7; `Ctrl+K`, `Cmd+K` on a Mac, or the search button in the menu header):** opens
   the dev menu if it is closed and searches every command the dev may run now (fuzzy, every word against the title,
   keywords or group: `swdev` finds *Switch to dev branch*). Up / Down pick,
@@ -834,7 +846,7 @@ bun run build   # rbxtsc --type package -> out/
   Attention issues.
   The others, each on the compiled `out/`: `test-hot-assets` (manifest parser, AssetSync decisions incl. the backup
   vouch, live-copy rules), `test-messaging` (messaging and the server list), `test-settings` (`liveConfig` and the
-  settings lines), `test-live-events` (scheduled live events on a fake clock), `test-detached` (`runDetached`), `test-reserve-server` (`reserveServer`: pass-through, older kernels, edit mode, odd answers), `test-live-debug` (`remoteDebug` / `fleet`: names, limits, the client,
+  settings lines), `test-live-events` (scheduled live events on a fake clock), `test-detached` (`runDetached`), `test-reserve-server` (`reserveServer`: pass-through, older kernels, edit mode, odd answers), `test-join-link` (join links: the launch data parser, no teleport loop, retries, non-devs ignored), `test-live-debug` (`remoteDebug` / `fleet`: names, limits, the client,
   older kernels, one declaration per frame, the handlers, columnsChanged), `test-dev-access` (the dev-only tools rule and every gate through
   it), `test-remote-debug` (the remote debug ops and their limits), `test-net-inspect` (packet capture),
   `test-explorer-core` (Dex), `test-toolbox-sanitize` (the Creator Store sanitizer), `test-sha256` (SHA-256 / HMAC in util and the
