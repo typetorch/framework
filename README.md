@@ -466,6 +466,29 @@ TypeTorch.runDetached(() => store.StartSessionAsync(`Player_${userId}`)).then((p
     declaration; ones made before the generation is bound (module top level) are sent when it is.
   - A client throws (server only). Kernels before 0.5.7, places that don't map the kernel's `LiveDebug.luau`, Studio
     and edit mode accept and check everything and send nothing (`remoteDebug.supported()`, `features.liveDebug`).
+- **Twin: `twin`** (framework 0.7.9, kernel 0.5.13, server only; `src/twin.ts`, plans/41): what `typetorch twin
+  <jobId>` copies from a live server into a fresh Team Test server running the same build, besides the kernel's persist
+  store (which it copies on its own, the kernel's own keys left out). Import it (`import { twin } from
+  "@typetorch/framework"`) or use `TypeTorch.twin`:
+
+  ```ts
+  // On the source, for an owner's signed capture: plain data (Vector3, CFrame and other value types survive).
+  twin.register("Rounds", {
+  	snapshot: () => ({ round: this.round, mobs: this.mobs.map((m) => ({ kind: m.kind, cf: m.root.CFrame })) }),
+  	// On the twin, once, after every module started.
+  	restore: (saved) => this.rebuild(saved),
+  });
+  if (twin.isTwin()) print(`a twin of ${twin.source()}`); // skip real side effects (purchases, webhooks) here
+  ```
+
+  - **Plain data only.** Instances, functions and threads are dropped (each noted in the capture), mixed tables keep
+    their array part, number keys become strings, cycles are cut; at most 4 MiB per hook once serialized, 24 MiB in all.
+  - **Player data leaves the server.** Snapshot what reproducing a bug needs; never tokens or keys. The kernel replaces
+    any string containing a secret it knows with `"<redacted>"`, but it can't know the game's own.
+  - `snapshot` runs on a kernel thread under pcall: keep it cheap, don't yield. One that throws is noted and the rest
+    still go; a `restore` that throws is reported to the CLI, not raised.
+  - Names `^[A-Za-z][A-Za-z0-9_]{0,63}$`; a bad name or a duplicate throws; `register` returns a remover. A client
+    throws. Kernels before 0.5.13 and edit mode accept hooks and never call them (`twin.supported()`, `features.twin`).
 - **`notifications()`** (plans/29): native Roblox experience notifications through the TypeTorch backend (`backend.url`
   / `backend.key`, the launch-token keys in `backend.notify` from `typetorch notify key rotate`; no kernel change).
   The game says why a player should hear from it, the backend decides when and sends, the framework verifies the tap:
@@ -847,7 +870,8 @@ bun run build   # rbxtsc --type package -> out/
   The others, each on the compiled `out/`: `test-hot-assets` (manifest parser, AssetSync decisions incl. the backup
   vouch, live-copy rules), `test-messaging` (messaging and the server list), `test-settings` (`liveConfig` and the
   settings lines), `test-live-events` (scheduled live events on a fake clock), `test-detached` (`runDetached`), `test-reserve-server` (`reserveServer`: pass-through, older kernels, edit mode, odd answers), `test-join-link` (join links: the launch data parser, no teleport loop, retries, non-devs ignored), `test-live-debug` (`remoteDebug` / `fleet`: names, limits, the client,
-  older kernels, one declaration per frame, the handlers, columnsChanged), `test-dev-access` (the dev-only tools rule and every gate through
+  older kernels, one declaration per frame, the handlers, columnsChanged), `test-twin` (`twin`: names, the client, older kernels, snapshot and restore
+  through the kernel's handler, failures reported), `test-dev-access` (the dev-only tools rule and every gate through
   it), `test-remote-debug` (the remote debug ops and their limits), `test-net-inspect` (packet capture),
   `test-explorer-core` (Dex), `test-toolbox-sanitize` (the Creator Store sanitizer), `test-sha256` (SHA-256 / HMAC in util and the
   pairing-code fingerprint), `test-notifications` (the launch token with the contract's shared vector, intent checks,

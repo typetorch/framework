@@ -42,6 +42,9 @@ export type {
 	FleetColumnValue,
 	RemoteDebugApi,
 } from "./live-debug";
+// Twin (plans/41): what `typetorch twin <jobId>` copies from a live server besides the persist store.
+export { twin } from "./twin";
+export type { TwinApi, TwinHook } from "./twin";
 export type { GameServer, ServerListOptions } from "./servers";
 export type { LiveConfig, LiveConfigOptions, LiveEvent, LiveEvents } from "./settings";
 export type { Notifications, NotifyOpen, OptInResult, WantOptions } from "./notifications/api";
