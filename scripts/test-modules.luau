@@ -1112,6 +1112,47 @@ do
 	end
 end
 
+-- A twin (typetorch twin, plans/41): the store came through SerializeValue (UserId keys are strings) and the source's
+-- players aren't on the twin. The next generation turns the keys back into numbers and drops no one.
+
+do
+	local store = serverStore.__playerState["cooldowns.v1"]
+	local snapshot = {}
+	for userId, value in store do
+		snapshot[tostring(userId)] = value
+	end
+	snapshot["99999"] = { n = 7 } -- a player of the source server, not here
+	serverStore.__playerState["cooldowns.v1"] = snapshot
+	local realGetAttribute = Node.GetAttribute
+	Node.GetAttribute = function(_, name)
+		if name == "TypeTorchTwin" then
+			return true
+		end
+		return nil
+	end
+	local gen3b = newGeneration("server")
+	local opened = nil
+	addModule(gen3b, "CooldownService", ids.cooldown, {}, function()
+		return {
+			onInit = function(self)
+				opened = self.ctx:playerState("cooldowns.v1", function()
+					return { n = 0 }
+				end)
+			end,
+		}
+	end)
+	local ok, err = start(gen3b, 31)
+	check("twin gen: starts", ok, err)
+	local restored = serverStore.__playerState["cooldowns.v1"]
+	check("twin: UserId keys become numbers again (get finds the player)", opened ~= nil and restored[bob.UserId] ~= nil and restored[tostring(bob.UserId)] == nil and opened:has(bob))
+	check("twin: a source player who isn't here is kept", restored[99999] ~= nil and restored[99999].n == 7)
+	Node.GetAttribute = realGetAttribute
+	if gen3b.stop then
+		gen3b.stop()
+	end
+	serverStore.__playerState["cooldowns.v1"][99999] = nil
+end
+
 -- A cleanup that throws doesn't cut the generation stop short ---------------------------------------------------------
 -- `trove.remove(x)` inside a cleanup throws ("Cannot call trove.remove() while cleaning"); before framework 0.5.2 that
 -- aborted the stop: later troves, the network, unbind and the root trove never ran (a dead generation stayed alive).
