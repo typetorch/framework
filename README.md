@@ -485,6 +485,9 @@ TypeTorch.runDetached(() => store.StartSessionAsync(`Player_${userId}`)).then((p
     their array part, number keys become strings, cycles are cut; at most 4 MiB per hook once serialized, 24 MiB in all.
   - **Player data leaves the server.** Snapshot what reproducing a bug needs; never tokens or keys. The kernel replaces
     any string containing a secret it knows with `"<redacted>"`, but it can't know the game's own.
+  - **A twin shares the place's real DataStores** (it is a Team Test server of the same place). On a twin, never save
+    restored player data back (`if (twin.isTwin()) return` before a profile/session save), or the snapshot's older
+    copy overwrites the player's real data.
   - `snapshot` runs on a kernel thread under pcall: keep it cheap, don't yield. One that throws is noted and the rest
     still go; a `restore` that throws is reported to the CLI, not raised.
   - Names `^[A-Za-z][A-Za-z0-9_]{0,63}$`; a bad name or a duplicate throws; `register` returns a remover. A client
