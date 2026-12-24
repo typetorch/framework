@@ -1122,14 +1122,16 @@ do
 		snapshot[tostring(userId)] = value
 	end
 	snapshot["99999"] = { n = 7 } -- a player of the source server, not here
+	snapshot["nan"] = { n = 1 } -- not a UserId's text: dropped (tonumber would make NaN, an invalid table key)
+	snapshot["0x10"] = { n = 1 }
+	snapshot[" 12 "] = { n = 1 }
 	serverStore.__playerState["cooldowns.v1"] = snapshot
-	local realGetAttribute = Node.GetAttribute
-	Node.GetAttribute = function(_, name)
-		if name == "TypeTorchTwin" then
-			return true
-		end
-		return nil
-	end
+	local realWorkspace = services.Workspace
+	services.Workspace = {
+		GetAttribute = function(_, name)
+			return if name == "TypeTorchTwin" then true else nil
+		end,
+	}
 	local gen3b = newGeneration("server")
 	local opened = nil
 	addModule(gen3b, "CooldownService", ids.cooldown, {}, function()
@@ -1146,7 +1148,8 @@ do
 	local restored = serverStore.__playerState["cooldowns.v1"]
 	check("twin: UserId keys become numbers again (get finds the player)", opened ~= nil and restored[bob.UserId] ~= nil and restored[tostring(bob.UserId)] == nil and opened:has(bob))
 	check("twin: a source player who isn't here is kept", restored[99999] ~= nil and restored[99999].n == 7)
-	Node.GetAttribute = realGetAttribute
+	check("twin: keys that aren't a UserId's exact text are dropped", restored[16] == nil and restored[12] == nil and restored["nan"] == nil and restored["0x10"] == nil)
+	services.Workspace = realWorkspace
 	if gen3b.stop then
 		gen3b.stop()
 	end

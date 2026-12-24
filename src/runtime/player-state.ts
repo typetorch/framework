@@ -49,8 +49,11 @@ function stores(): Stores {
 			for (const [userId, value] of store) {
 				if (typeIs(userId, "string")) {
 					store.delete(userId);
+					// Only the exact text of an integer UserId ("nan", "0x10", " 12 " and the like are dropped).
 					const id = tonumber(userId);
-					if (id !== undefined) renamed.push([id, value]);
+					if (id !== undefined && id % 1 === 0 && tostring(id) === userId && (twin || present.has(id))) {
+						renamed.push([id, value]);
+					}
 				} else if (!twin && !present.has(userId)) {
 					// A twin keeps everyone's state: its players (the source server's) aren't in it.
 					store.delete(userId);
