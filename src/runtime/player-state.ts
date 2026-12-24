@@ -8,7 +8,8 @@ import type { Trove } from "@rbxts/trove";
  * Every store lives in one persist table, `__playerState` (store key -> UserId -> value), so the dev menu's
  * Modules > State shows it under persist, per store and per player, and a leave cleans every store, including the ones
  * this generation's code no longer opens (once it opened any). Players who left between two generations are dropped
- * when the next generation opens its first store.
+ * when the next generation opens its first store, except on a twin (`typetorch twin`), which keeps every player's
+ * state from the snapshot and turns its UserId keys (strings after SerializeValue) back into numbers.
  */
 export interface PlayerState<T> {
 	/** The player's value; the first call for a player (in this server) stores `init(player)`. */
@@ -39,13 +40,35 @@ function stores(): Stores {
 	if (!pruned) {
 		// Once per generation: drop players who left while no generation listened (between a stop and the next start).
 		pruned = true;
+		const twin = isTwin();
 		const present = new Set<number>();
 		for (const player of Players.GetPlayers()) present.add(player.UserId);
 		for (const [, store] of all) {
-			for (const [userId] of store) if (!present.has(userId)) store.delete(userId);
+			// A twin's store came through SerializeValue, which turns number keys into strings: put the UserIds back.
+			const renamed: [number, unknown][] = [];
+			for (const [userId, value] of store) {
+				if (typeIs(userId, "string")) {
+					store.delete(userId);
+					// Only the exact text of an integer UserId ("nan", "0x10", " 12 " and the like are dropped).
+					const id = tonumber(userId);
+					if (id !== undefined && id % 1 === 0 && tostring(id) === userId && (twin || present.has(id))) {
+						renamed.push([id, value]);
+					}
+				} else if (!twin && !present.has(userId)) {
+					// A twin keeps everyone's state: its players (the source server's) aren't in it.
+					store.delete(userId);
+				}
+			}
+			for (const [id, value] of renamed) store.set(id, value);
 		}
 	}
 	return all;
+}
+
+/** On a twin (`typetorch twin`, kernel 0.5.13+): the workspace's TypeTorchTwin attribute. */
+function isTwin(): boolean {
+	const [ok, value] = pcall(() => game.GetService("Workspace").GetAttribute("TypeTorchTwin"));
+	return ok && value === true;
 }
 
 /** A player who left (or is leaving and was already cleaned up) gets no new entry. */

@@ -39,6 +39,7 @@ import { bindSettings, currentSettings, liveConfig, liveEvents, settingsSupporte
 import { bindDetached, detachedSupported, runDetached, unbindDetached } from "./detached";
 import { reserveServerOn, reserveServerSupported } from "./reserve-server";
 import { bindLiveDebug, fleet, remoteDebug, unbindLiveDebug, type FleetApi, type RemoteDebugApi } from "./live-debug";
+import { bindTwin, twin, unbindTwin, type TwinApi } from "./twin";
 
 /**
  * `TypeTorch`: the runtime API for game code, on the server and the client. It describes the running generation
@@ -81,6 +82,8 @@ export interface TypeTorchFeatures {
 	readonly liveDebug: boolean;
 	/** `reserveServer` reserves a server on this server's branch (kernel 0.5.9+, a server). */
 	readonly reserveServer: boolean;
+	/** `twin.register` hooks reach the kernel's twin capture and restore (kernel 0.5.13+, a server). */
+	readonly twin: boolean;
 }
 
 export interface TypeTorchApi {
@@ -324,6 +327,13 @@ export interface TypeTorchApi {
 	 */
 	readonly fleet: FleetApi;
 
+	// Twin (server only, kernel 0.5.13; plans/41) ------------------------------------------------------------------------
+	/**
+	 * What a twin of this server (`typetorch twin <jobId>`) copies besides the persist store: `register(name, { snapshot,
+	 * restore })`, `isTwin()`, `source()`. Plain data only; never secrets. Same object as `import { twin }`. See src/twin.ts.
+	 */
+	readonly twin: TwinApi;
+
 	// Notifications (plans/29) --------------------------------------------------------------------------------------------
 	/**
 	 * Native Roblox experience notifications through the TypeTorch backend. Server: `want` / `drop` intents (batched,
@@ -382,6 +392,7 @@ const NO_FEATURES: TypeTorchFeatures = {
 	runDetached: false,
 	liveDebug: false,
 	reserveServer: false,
+	twin: false,
 };
 
 function hasMethod(kernel: object, name: string): boolean {
@@ -612,6 +623,7 @@ class TypeTorchRuntime implements TypeTorchApi {
 	messaging: MessagingApi = messaging;
 	remoteDebug: RemoteDebugApi = remoteDebug;
 	fleet: FleetApi = fleet;
+	twin: TwinApi = twin;
 
 	servers(options?: ServerListOptions): GameServer[] {
 		if (client) error("TypeTorch.servers() is server-only", 2);
@@ -749,6 +761,8 @@ export function bindTypeTorch(
 	bindDetached(realm, kernel, trove, runtime.kernelVersion);
 	// Kernel 0.5.7 (plans/34): the game's commands, streams and fleet columns (registered before this are sent now).
 	bindLiveDebug(realm, kernel, trove);
+	// Kernel 0.5.13 (plans/41): the game's twin hooks.
+	bindTwin(realm, kernel);
 	if (realm === "server") {
 		server = kernel as ServerKernel;
 		runtime.serverType = server.serverType;
@@ -807,6 +821,7 @@ export function bindTypeTorch(
 		runDetached: detachedSupported(),
 		liveDebug: remoteDebug.supported(),
 		reserveServer: reserveServerSupported(server),
+		twin: twin.supported(),
 	};
 }
 
@@ -890,6 +905,7 @@ export function unbindTypeTorch() {
 	unbindSettings();
 	unbindDetached();
 	unbindLiveDebug();
+	unbindTwin();
 	swapOutListeners.clear();
 	closeListeners.clear();
 	pendingListeners.clear();

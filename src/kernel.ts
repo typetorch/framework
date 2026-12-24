@@ -1169,6 +1169,14 @@ export interface ServerKernel {
 	onRemoteDebug?(handler: (op: string, args: unknown, caller: RemoteDebugCaller) => unknown): void;
 
 	/**
+	 * Kernel 0.5.13 (plans/41): twin. One handler per generation (the framework installs it, src/twin.ts). The kernel
+	 * calls handler("snapshot") on a kernel thread for an owner's signed capture order and expects
+	 * `{ values: { [name]: value }, errors: { [name]: message } }`; on a twin, after the snapshot's build started, it calls
+	 * handler("restore", values) and expects `{ [name]: { ok, error? } }`. `onTwin` doubles as the feature test.
+	 */
+	onTwin?(handler: (op: string, values?: Record<string, unknown>) => unknown): void;
+
+	/**
 	 * Kernel 0.5.7 (additive; plans/34): LIVE DEBUG. Replaces this generation's declarations (names
 	 * ^[a-z][a-z0-9_]{0,31}$; at most 16 columns, 32 commands, 8 streams). The heartbeat then carries their hash `xh`,
 	 * `x` when the backend needs them and `cv` (the column values). `debugDeclare` doubles as the feature test; the
