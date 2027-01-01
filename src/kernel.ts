@@ -1001,6 +1001,31 @@ export interface RemoteDebugStatus {
 	lastOp?: string;
 	lastError?: string;
 	lastErrorAt?: number;
+	/** Kernel 0.6.0 (plans/37): remote exec; absent on older kernels. */
+	exec?: RemoteExecStatus;
+}
+
+/**
+ * Kernel 0.6.0: `status().remoteDebug.exec` (never the code or a result). plans/37 "Contract v2": snippets are signed by
+ * a main key of the loaded key asset only (`keysPending` until it loads here); `last.signer` is that key's fingerprint.
+ */
+export interface RemoteExecStatus {
+	/** The signed settings' backend.exec.enabled. */
+	enabled: boolean;
+	/** The rules exec may run on (backend.exec.rules; default ["dev"]). */
+	rules: Array<"dev" | "prod">;
+	engines?: string[];
+	runs: number;
+	running?: boolean;
+	/** Contract v2: true while the key asset hasn't loaded on this server (every exec is refused as keys_pending). */
+	keysPending?: boolean;
+	/**
+	 * Refusals by code: disabled, rules, bad_request, wrong_job, rules_mismatch, expired, too_far, replay, hash,
+	 * keys_pending, signature, busy, rate_limited.
+	 */
+	refused: Record<string, number>;
+	/** The last snippet that ran; v2 adds the signer's fingerprint (8 hex) and this server's rules. */
+	last?: { id8: string; ok: boolean; ms: number; at: number; signer?: string; rules?: "dev" | "prod" };
 }
 
 export interface ServerKernel {

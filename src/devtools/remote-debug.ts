@@ -2,6 +2,7 @@ import type { RemoteDebugCaller, ServerKernel } from "../kernel";
 import type { LeafStats } from "../net/runtime";
 import { assetReport } from "../assets/sync";
 import { runningModules } from "../runtime/registry";
+import { TypeTorch } from "../typetorch";
 import { explorerHandlers, Handler, Registry } from "./explorer/core";
 import type { ModuleSummary, NetStat } from "./protocol";
 import { describeState, stateRoots } from "./state";
@@ -22,7 +23,21 @@ import { inspectState, parseStateRequest, StateRoot } from "./state-inspect";
  *   dex.children   read-only Dex: { nodes: [{ id, offset?, limit? }] } (8 nodes, 200 rows each at most)
  *   dex.props      { id }: one instance's properties, attributes and tags
  * The explorer core runs with `canEdit = () => false`, and set / attr / rename / destroy are not ops at all.
+ *
+ * Framework 0.7.10 (plans/37 "Contract v2", remote exec; kernel 0.6.0): `exec.env` is NOT a wire op (the kernel's RD_FRAMEWORK_OPS
+ * never lists it, so the backend can't ask for it). The kernel calls the handler in process, with op "exec.env", when it
+ * builds a signed exec snippet's environment, and gets live tables back: { TypeTorch = the runtime API, modules =
+ * name -> the running module instance }, so `modules.RoundService.state` reads a live value.
  */
+
+/** The kernel's in-process op for a remote exec snippet's environment (never over the wire). */
+export const EXEC_ENV_OP = "exec.env";
+
+/** What `exec.env` answers: live tables, not JSON. */
+export interface ExecEnv {
+	TypeTorch: unknown;
+	modules: Record<string, object>;
+}
 
 /** The ops answered here (the kernel's RD_FRAMEWORK_OPS). Anything else: "unknown op". */
 export const REMOTE_DEBUG_OPS = ["modules", "state", "assets", "network", "dex.children", "dex.props"];
@@ -41,6 +56,15 @@ export interface RemoteDebugDeps {
 	/** Modules > State's roots (tests pass their own). */
 	roots?: () => StateRoot[];
 	clock?: () => number;
+	/** The runtime API handed to exec snippets as `TypeTorch` (tests pass their own). */
+	api?: () => unknown;
+}
+
+/** `exec.env`: the runtime API and the running modules by name (in start order; a later duplicate name wins). */
+export function execEnv(api: unknown = TypeTorch): ExecEnv {
+	const modules: Record<string, object> = {};
+	for (const running of runningModules) modules[running.name] = running.instance;
+	return { TypeTorch: api, modules };
 }
 
 function callerKey(caller: RemoteDebugCaller): string {
@@ -124,6 +148,7 @@ export function remoteDebugHandler(deps: RemoteDebugDeps = {}): (op: string, arg
 	return (op, args, caller) => {
 		// The kernel checked this already; checked again so the handler stays owner-only wherever it is called from.
 		if (!typeIs(caller, "table") || caller.owner !== true) error("owners_only", 0);
+		if (op === EXEC_ENV_OP) return execEnv(deps.api ? deps.api() : TypeTorch);
 		const handler = ops[op];
 		if (!handler) error(`unknown op ${op}`, 0);
 		return handler(record(args), caller);

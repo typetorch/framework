@@ -75,8 +75,10 @@ local PATHS = {
 	state = "out/devtools/state.luau",
 	["state-inspect"] = "out/devtools/state-inspect.luau",
 }
+local runtimeApi = { branch = "main", generation = 4 } -- stands for the framework's TypeTorch runtime API
 local stubs = {
 	registry = registry,
+	typetorch = { TypeTorch = runtimeApi },
 	sync = { assetReport = function()
 		return assetsReport
 	end },
@@ -262,6 +264,24 @@ do
 	local ok, err = pcall(handle, "dex.props", { id = targetRow.id }, TOKEN)
 	check("dex: ids are per caller (an id another caller saw is gone here)", ok == false and string.find(tostring(err), "gone", 1, true) ~= nil)
 	check("dex: the instance is untouched", target.Name == "Target" and target:GetAttribute("Hp") == 5 and target.Parent == workspace)
+end
+
+-- 7. exec.env (framework 0.7.6, plans/37): the kernel's in-process op for a signed exec snippet -------------------------
+do
+	local envAnswer = handle("exec.env", {}, TOKEN)
+	check("exec.env: TypeTorch is the runtime API itself (a live table, not a copy)", envAnswer.TypeTorch == runtimeApi)
+	check("exec.env: modules = name -> the running module instance (live)", envAnswer.modules.CoinService == registry.runningModules[1].instance and envAnswer.modules.RoundService.round == 3)
+	registry.runningModules[2].instance.round = 4
+	check("exec.env: values read live", envAnswer.modules.RoundService.round == 4)
+	registry.runningModules[2].instance.round = 3
+	throws("exec.env: owners only, like every op", function()
+		handle("exec.env", {}, { kind = "roblox", userId = 5, owner = false })
+	end, "owners_only")
+	check("exec.env is not a wire op (not in the kernel's RD_FRAMEWORK_OPS list)", table.find(RD.REMOTE_DEBUG_OPS, "exec.env") == nil and RD.EXEC_ENV_OP == "exec.env")
+	local custom = RD.remoteDebugHandler({ api = function()
+		return "custom-api"
+	end })
+	check("exec.env: deps.api overrides the runtime API (tests)", custom("exec.env", {}, OWNER).TypeTorch == "custom-api")
 end
 
 print(`remote debug (framework): {passed} passed, {failed} failed`)
