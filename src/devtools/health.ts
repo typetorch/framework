@@ -205,11 +205,14 @@ export function errorsText(errors: ErrorReportsStatus, now: number): string {
 
 /**
  * The Status page's Remote exec line (kernel 0.6.0 `status().remoteDebug.exec`, plans/37): "off", "on (dev)" or
- * "on (dev, prod)", plus "keys pending" (v2: nothing runs until the key asset loads), the runs (a server that ran any is
+ * "on (dev, prod)" ("off (keys pending)" while the key asset hasn't loaded), plus "keys pending" (v2: nothing runs until the key asset loads), the runs (a server that ran any is
  * "exec'd": untrusted until it closes) with the last signer, and the refusals. "off" too on older kernels (no field).
  */
 export function execText(exec: RemoteExecStatus | undefined): string {
-	if (exec === undefined || exec.enabled !== true) return "off";
+	if (exec === undefined) return "off";
+	// Off while the key asset is pending may just mean "not known yet": the kernel reads backend.exec only from a
+	// main-key-verified settings copy, which can't exist before the keys load.
+	if (exec.enabled !== true) return exec.keysPending === true ? "off (keys pending)" : "off";
 	const rules = exec.rules.size() > 0 ? exec.rules.join(", ") : "no rules";
 	const parts = [`on (${rules})`];
 	if (exec.keysPending === true) parts.push("keys pending");
