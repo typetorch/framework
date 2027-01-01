@@ -285,6 +285,15 @@ return the generation's stop function, which the kernel calls on a swap.
   `assets` (the last hot-asset sync), `network` (per-remote counters, no packet capture), `dex.children` (8 nodes, 200
   rows each at most) and `dex.props`. There are no edit ops. Older kernels don't have the hook, so nothing is
   installed. It is part of the devtools server, so `devtools: false` leaves it out too.
+- **Remote exec env (framework 0.7.10, kernel 0.6.0, plans/37 "Contract v2"):** the kernel runs snippets signed by a
+  main prod key of its loaded key asset (`typetorch exec`; as powerful as a prod deploy, audited and alerted by the
+  backend). When it builds a snippet's environment it calls the same handler in process with op `exec.env`, and gets
+  live tables back: `{ TypeTorch = the runtime API, modules = name -> the running module instance }`, so
+  `modules.RoundService.state` reads a live value. `exec.env` is never a wire op (the kernel's RD_FRAMEWORK_OPS doesn't
+  list it) and is owner-only like every op. The kernel closes its VM after every run, so a function a snippet stores in
+  a module stops working when the run ends. Server > Status shows "Remote exec: off | on (dev) | on (dev, prod)", with
+  "keys pending" (nothing runs until the key asset loads) and "exec'd: N runs (last signed by <fingerprint>)" (treat
+  such a server as untrusted until it closes).
 
 ## Runtime API: `TypeTorch`
 

@@ -24,7 +24,7 @@ import { inspectState, parseStateRequest, StateRoot } from "./state-inspect";
  *   dex.props      { id }: one instance's properties, attributes and tags
  * The explorer core runs with `canEdit = () => false`, and set / attr / rename / destroy are not ops at all.
  *
- * Framework 0.7.6 (plans/37, remote exec; kernel 0.6.0): `exec.env` is NOT a wire op (the kernel's RD_FRAMEWORK_OPS
+ * Framework 0.7.10 (plans/37 "Contract v2", remote exec; kernel 0.6.0): `exec.env` is NOT a wire op (the kernel's RD_FRAMEWORK_OPS
  * never lists it, so the backend can't ask for it). The kernel calls the handler in process, with op "exec.env", when it
  * builds a signed exec snippet's environment, and gets live tables back: { TypeTorch = the runtime API, modules =
  * name -> the running module instance }, so `modules.RoundService.state` reads a live value.

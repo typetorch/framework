@@ -205,13 +205,18 @@ export function errorsText(errors: ErrorReportsStatus, now: number): string {
 
 /**
  * The Status page's Remote exec line (kernel 0.6.0 `status().remoteDebug.exec`, plans/37): "off", "on (dev)" or
- * "on (dev, prod)", plus the runs and the refusals. "off" too on older kernels (no field).
+ * "on (dev, prod)", plus "keys pending" (v2: nothing runs until the key asset loads), the runs (a server that ran any is
+ * "exec'd": untrusted until it closes) with the last signer, and the refusals. "off" too on older kernels (no field).
  */
 export function execText(exec: RemoteExecStatus | undefined): string {
 	if (exec === undefined || exec.enabled !== true) return "off";
 	const rules = exec.rules.size() > 0 ? exec.rules.join(", ") : "no rules";
 	const parts = [`on (${rules})`];
-	if (exec.runs > 0) parts.push(`${exec.runs} run${exec.runs === 1 ? "" : "s"}`);
+	if (exec.keysPending === true) parts.push("keys pending");
+	if (exec.runs > 0) {
+		const signer = exec.last?.signer !== undefined ? ` (last signed by ${exec.last.signer})` : "";
+		parts.push(`exec'd: ${exec.runs} run${exec.runs === 1 ? "" : "s"}${signer}`);
+	}
 	let refused = 0;
 	for (const [, count] of pairs(exec.refused ?? {})) refused += count;
 	if (refused > 0) parts.push(`${refused} refused`);

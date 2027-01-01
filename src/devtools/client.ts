@@ -976,9 +976,10 @@ export function startDevtoolsClient(kernel: ClientKernel, dispatcher: ClientDisp
 			}
 			// Kernel 0.4.0: the error reports to the backend (templates only).
 			if (status.errors !== undefined) body.field("Error reports", errorsText(status.errors, os.time()), errorsFailing(status.errors) ? COLORS.warn : COLORS.text);
-			// Kernel 0.6.0 (plans/37): remote exec, "off" / "on (dev)" / "on (dev, prod)" (the signed settings' backend.exec);
-			// the warning colour while prod servers allow it.
-			body.field("Remote exec", execText(status.remoteDebug?.exec), status.remoteDebug?.exec?.enabled === true && status.remoteDebug.exec.rules.includes("prod") ? COLORS.warn : COLORS.text);
+			// Kernel 0.6.0 (plans/37 v2): remote exec, "off" / "on (dev)" / "on (dev, prod)" (the signed settings' backend.exec),
+			// "keys pending", "exec'd: N runs"; the warning colour while prod servers allow it or once a snippet ran here.
+			const exec = status.remoteDebug?.exec;
+			body.field("Remote exec", execText(exec), exec !== undefined && ((exec.enabled === true && exec.rules.includes("prod")) || exec.runs > 0) ? COLORS.warn : COLORS.text);
 			const analytics = (reply as StatusReply).facts?.analytics;
 			if (analytics !== undefined) body.field("Analytics", analyticsText(analytics, os.time()), analytics.failures > 0 || analytics.settingsErrors.size() > 0 ? COLORS.warn : COLORS.text);
 			// Kernel 0.3.8: TypeTorch.runDetached jobs ("2 running (oldest 4 s), 1 failed").
